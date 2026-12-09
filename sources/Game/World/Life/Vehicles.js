@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { mergeStatic } from '../mergeStatic.js'
 
 /**
  * Vehicle and rider models. Forward is local +x and the road-side is local +z,
@@ -114,6 +115,9 @@ export class VehicleFactory
             }
         }
 
+        // Body and trim never move relative to the car: one draw call per material
+        mergeStatic(group)
+        mergeStatic(detail)
         group.userData = { detail, wheels, tail, length: spec.L, width: spec.W, kind }
         return group
     }
@@ -161,6 +165,8 @@ export class VehicleFactory
                 wheels.push(tyre)
             }
         }
+        mergeStatic(group)
+        mergeStatic(detail)
         group.userData = { detail, wheels, tail, length: L, width: W, kind: 'bus' }
         return group
     }

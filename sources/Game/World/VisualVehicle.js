@@ -563,7 +563,7 @@ export class VisualVehicle
     applyRide(ride)
     {
         const s = this.state
-        const delta = Math.min(ride.delta || 1 / 60, 1 / 20)
+        const delta = Math.min(ride.delta || 1 / 60, 0.1)
         const speed = ride.speed
         const absSpeed = Math.abs(speed)
         const { radius } = this.settings

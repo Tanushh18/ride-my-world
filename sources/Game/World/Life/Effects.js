@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { seededRandom } from '../../utilities/maths.js'
+import { createParticles } from '../particles.js'
 
 const radialTexture = (size, stops) =>
 {
@@ -67,27 +68,10 @@ export class Effects
         window.addEventListener('pointermove', this.onPointerMove, { passive: true })
     }
 
-    points(count, { size, color, opacity = 0.7, additive = true, map = null })
+    points(count, options)
     {
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3))
-        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3))
-        geometry.attributes.position.setUsage(THREE.DynamicDrawUsage)
-        geometry.attributes.color.setUsage(THREE.DynamicDrawUsage)
-        const material = new THREE.PointsMaterial({
-            size,
-            color,
-            map,
-            sizeAttenuation: true,
-            transparent: true,
-            opacity,
-            vertexColors: true,
-            blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-            depthWrite: false
-        })
-        const points = new THREE.Points(geometry, material)
-        points.frustumCulled = false
-        points.renderOrder = 4
+        // Instanced quads, not THREE.Points: WebGPU draws points one pixel wide
+        const points = createParticles(count, options)
         this.group.add(points)
         return points
     }
@@ -130,8 +114,8 @@ export class Effects
             foam.disc.visible = near
         if(!near)
             return
-        const positions = this.spray.geometry.attributes.position
-        const colors = this.spray.geometry.attributes.color
+        const positions = this.spray.particles.position
+        const colors = this.spray.particles.color
         const { tangent, side } = this.sprayFrame
         this.sprayState.forEach((p, i) =>
         {
@@ -160,7 +144,7 @@ export class Effects
         this.sparkle = this.points(count, { size: 0.16, color: '#ffffff', opacity: 0.9, map: radialTexture(32, [[0, 'rgba(255,255,255,1)'], [1, 'rgba(255,255,255,0)']]) })
         this.sparkleState = []
         const point = new THREE.Vector3()
-        const positions = this.sparkle.geometry.attributes.position
+        const positions = this.sparkle.particles.position
         for(let i = 0; i < count; i++)
         {
             this.ctx.riverPoint((this.random() * 2 - 1) * 23, (this.random() * 2 - 1) * 7.6, 0.07, point)
@@ -176,7 +160,7 @@ export class Effects
         this.sparkle.visible = near
         if(!near)
             return
-        const colors = this.sparkle.geometry.attributes.color
+        const colors = this.sparkle.particles.color
         this.sparkleState.forEach((s, i) =>
         {
             const twinkle = Math.max(0, Math.sin(time * s.rate + s.phase))
@@ -270,8 +254,8 @@ export class Effects
 
     updateDust(delta, tour, progress)
     {
-        const positions = this.dust.geometry.attributes.position
-        const colors = this.dust.geometry.attributes.color
+        const positions = this.dust.particles.position
+        const colors = this.dust.particles.color
         const city = progress > 0.68
         const leafy = !city && this.random() < 0.35
         void leafy

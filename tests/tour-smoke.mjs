@@ -1,277 +1,292 @@
+/**
+ * Browser smoke test for the guided ride.
+ *
+ *   npm run dev            (in another terminal)
+ *   npm run smoke:tour
+ *
+ * Env: SMOKE_URL (default http://127.0.0.1:5173/), SMOKE_QUALITY (default
+ * performance), CHROMIUM_PATH (a Chromium binary when Playwright's own is not
+ * installed), SMOKE_MOBILE=0 to skip the phone pass.
+ *
+ * Software rendering runs at a handful of frames per second, so every wait
+ * here is on a state, never on a fixed number of frames.
+ */
 import { chromium } from 'playwright'
 
-const url = process.env.SMOKE_URL ?? 'http://127.0.0.1:5173/#debug&quality=low'
+const base = (process.env.SMOKE_URL ?? 'http://127.0.0.1:5173/').replace(/#.*$/, '')
+const quality = process.env.SMOKE_QUALITY ?? 'performance'
 const browser = await chromium.launch({
     headless: true,
-    args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']
-})
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-const pageErrors = []
-const consoleErrors = []
-
-page.on('pageerror', error => pageErrors.push(String(error)))
-page.on('console', message =>
-{
-    if(message.type() === 'error')
-        consoleErrors.push(message.text())
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
 })
 
-try
+const assert = (condition, message) =>
 {
-    await page.goto(url, { waitUntil: 'load' })
+    if(!condition)
+        throw new Error(message)
+}
+
+const open = async (options) =>
+{
+    const context = await browser.newContext(options)
+    const page = await context.newPage()
+    const pageErrors = []
+    const consoleErrors = []
+    page.on('pageerror', error => pageErrors.push(String(error)))
+    page.on('console', message =>
+    {
+        if(message.type() === 'error')
+            consoleErrors.push(message.text())
+    })
+
+    await page.goto(`${base}#quality=${quality}`, { waitUntil: 'load' })
     await page.waitForFunction(() =>
         document.documentElement.classList.contains('is-ready')
         || document.documentElement.classList.contains('is-failed'),
         null,
-        { timeout: 60000 }
+        { timeout: 240000 }
     )
-
     if(await page.evaluate(() => document.documentElement.classList.contains('is-failed')))
         throw new Error('3D initialization failed: ' + await page.locator('.js-error-message').textContent())
+    await page.waitForFunction(() => Boolean(window.game?.view?.scrollTour) && window.game.ticker.frame > 8, null, { timeout: 120000 })
+    return { context, page, pageErrors, consoleErrors }
+}
 
-    await page.waitForFunction(() => Boolean(window.game?.view?.scrollTour), null, { timeout: 90000 })
-    await page.waitForFunction(() => window.game.ticker.frame > 8, null, { timeout: 90000 })
+const waitForStop = async (page, index, timeout = 90000) =>
+{
+    try
+    {
+        await page.waitForFunction((index) =>
+        {
+            const tour = window.game.view.scrollTour
+            return tour.holding === index && tour.panelIndex === index && document.querySelector('.js-reading-panel')?.classList.contains('is-open')
+        }, index, { timeout })
+    }
+    catch(error)
+    {
+        const state = await page.evaluate(() =>
+        {
+            const tour = window.game.view.scrollTour
+            return { holding: tour.holding, panel: tour.panelIndex, position: tour.motion.position, goal: tour.goal, transit: tour.transit, paused: tour.paused }
+        })
+        throw new Error(`Did not settle at stop ${index}: ${JSON.stringify(state)}`)
+    }
+}
+
+const report = {}
+
+try
+{
+    // ---------------------------------------------------------------- desktop
+    const desktop = await open({ viewport: { width: 1440, height: 900 } })
+    const { page } = desktop
 
     const initial = await page.evaluate(() =>
     {
         const game = window.game
+        const world = game.world.scrollWorld
+        const life = world.life
         return {
             backend: game.rendering.backend,
-            frames: game.ticker.frame,
-            chapters: document.querySelectorAll('section[data-chapter]').length,
-            skills: document.querySelectorAll('.js-skill-grid .skill-tile').length,
-            experience: document.querySelectorAll('.js-experience-list .experience-entry').length,
-            projects: document.querySelectorAll('.js-project-grid .project-card').length,
-            projectZones: game.zones.items.length,
-            certifications: document.querySelectorAll('.js-certification-list .certification-entry').length,
-            achievements: document.querySelectorAll('.js-achievement-grid .achievement-card').length,
-            name: document.querySelector('.brand-copy strong')?.textContent,
+            tier: game.quality.tier,
+            stops: game.view.scrollTour.stops.length,
+            storyBoards: world.storyBoards?.length ?? 0,
+            riftGates: world.riftGates?.length ?? 0,
+            facadeLabels: world.facadeLabels?.length ?? 0,
+            energyNodes: world.energyInstances?.count ?? 0,
+            motes: world.moteCount ?? 0,
+            leaves: world.leafCount ?? 0,
+            aircraft: Boolean(world.aircraft),
+            life: life ? { failed: life.failed, counts: life.counts, built: life.built } : null,
             rider: game.world.visualVehicle.group.position.toArray(),
-            camera: game.view.camera.position.toArray(),
             wheel: game.world.visualVehicle.wheels[0].spinner.rotation.z,
             triangles: game.rendering.renderer.info.render.triangles,
+            name: document.querySelector('.brand-copy strong')?.textContent,
             loaderStage: document.querySelector('#portfolio-loader')?.dataset.stage,
-            loaderHeadline: document.querySelector('.loader-headline')?.textContent,
-            energyNodes: game.world.scrollWorld.energyInstances?.count ?? 0,
-            ambientMotes: game.world.scrollWorld.moteGeometry?.attributes.position.count ?? 0,
-            storyBoards: game.world.scrollWorld.storyBoards?.length ?? 0,
-            riftGates: game.world.scrollWorld.riftGates?.length ?? 0,
-            maxBannerLines: Math.max(0, ...(game.world.scrollWorld.storyBoardData ?? []).map(board => board.lines.length)),
-            facadeLabels: game.world.scrollWorld.facadeLabels?.length ?? 0,
-            foregroundPanelsHidden: getComputedStyle(document.querySelector('#projects .story-inner')).display === 'none',
-            projectPopupHidden: getComputedStyle(document.querySelector('.legacy-project-card')).display === 'none',
-            flyingNote: Boolean(game.world.scrollWorld.paperNote?.group),
-            aircraft: Boolean(game.world.scrollWorld.aircraft),
-            airportPamphlet: Boolean(game.world.scrollWorld.airportPamphlet?.group),
-            loaderProgress: getComputedStyle(document.querySelector('#portfolio-loader')).getPropertyValue('--loader-progress').trim(),
-            life: (() => { const life = game.world.scrollWorld.life; return life ? { failed: life.failed, counts: life.counts, built: life.built } : null })(),
-            cineBars: document.querySelectorAll('.cine-bar').length
+            dock: Boolean(document.querySelector('.journey-dock'))
         }
     })
 
-    if(initial.chapters !== 9)
-        throw new Error('Expected 9 real HTML story chapters; got ' + initial.chapters)
-    if(initial.skills !== 6)
-        throw new Error('Resume skill groups did not render; got ' + initial.skills)
-    if(initial.experience !== 3)
-        throw new Error('Resume experience entries did not render; got ' + initial.experience)
-    if(initial.projects !== 6)
-        throw new Error('Expected 6 project showcases; got ' + initial.projects)
-    if(initial.projectZones !== 6)
-        throw new Error('Expected 6 3D project landmarks/zones; got ' + initial.projectZones)
-    if(initial.certifications !== 4)
-        throw new Error('Resume certifications did not render; got ' + initial.certifications)
-    if(initial.achievements !== 5)
-        throw new Error('Resume achievements did not render; got ' + initial.achievements)
-    if(!initial.name?.includes('TANUSH'))
-        throw new Error('Expected Tanush branding; got ' + initial.name)
-    if(initial.triangles <= 0)
-        throw new Error('Renderer did not draw the 3D scene')
-    if(initial.loaderStage !== 'ready')
-        throw new Error('Cinematic loader did not reach the real ready stage; got ' + initial.loaderStage)
-    if(initial.energyNodes !== 32)
-        throw new Error('Scroll-reactive light trails missing; got ' + initial.energyNodes)
-    if(initial.ambientMotes !== 300)
-        throw new Error('WebGL atmosphere particles missing; got ' + initial.ambientMotes)
-    if(initial.storyBoards !== 11)
-        throw new Error('Expected 11 readable in-world story boards; got ' + initial.storyBoards)
-    if(initial.riftGates !== 3)
-        throw new Error('Expected 3 animated WebGL energy gates; got ' + initial.riftGates)
-    if(initial.maxBannerLines < 4)
-        throw new Error('Roadside banners are missing expanded details; max lines=' + initial.maxBannerLines)
-    if(!initial.foregroundPanelsHidden || !initial.projectPopupHidden)
-        throw new Error('Foreground information panels must stay hidden in banner-first ride mode')
-    if(initial.flyingNote || initial.airportPamphlet)
-        throw new Error('Floating information cards should be replaced by fixed roadside/banner information')
-    if(initial.facadeLabels !== 6)
-        throw new Error('Expected 6 project labels on city façades; got ' + initial.facadeLabels)
-    if(!initial.aircraft)
-        throw new Error('Airport aircraft is missing from the 3D world')
-    if(!initial.life?.built)
-        throw new Error('World life systems did not finish building')
-    if(initial.life.failed.length)
-        throw new Error('World life systems failed to build: ' + initial.life.failed.join(', '))
+    assert(initial.stops === 11, 'Expected 11 landmarks; got ' + initial.stops)
+    assert(initial.storyBoards === 11, 'Expected 11 roadside boards; got ' + initial.storyBoards)
+    assert(initial.riftGates === 3, 'Expected 3 energy gates; got ' + initial.riftGates)
+    assert(initial.facadeLabels === 6, 'Expected 6 project labels on city façades; got ' + initial.facadeLabels)
+    assert(initial.energyNodes === 32, 'Road light trail missing; got ' + initial.energyNodes)
+    assert(initial.motes >= 60 && initial.leaves >= 24, `Ambient particles missing: motes ${initial.motes}, leaves ${initial.leaves}`)
+    assert(initial.aircraft, 'Airport aircraft is missing')
+    assert(initial.triangles > 0, 'Renderer did not draw the scene')
+    assert(initial.name?.includes('TANUSH'), 'Expected Tanush branding; got ' + initial.name)
+    assert(initial.loaderStage === 'ready', 'Loader did not reach the ready stage; got ' + initial.loaderStage)
+    assert(initial.dock, 'Journey dock missing')
+    assert(initial.life?.built && !initial.life.failed.length, 'World life systems failed: ' + JSON.stringify(initial.life?.failed))
     {
         const { vegetation, wildlife, traffic, pedestrians, roadProps, airport, effects } = initial.life.counts
-        if((vegetation?.total ?? 0) < 200)
-            throw new Error('Expected a rich, multi-species vegetation layer; got ' + vegetation?.total)
-        if(!(wildlife?.flyingBirds > 0 && wildlife?.deer > 0 && wildlife?.fish > 0 && wildlife?.butterflies > 0))
-            throw new Error('Wildlife missing: ' + JSON.stringify(wildlife))
-        if(!(traffic?.moving > 0 && traffic?.parked > 0 && traffic?.bus === 1))
-            throw new Error('Traffic missing: ' + JSON.stringify(traffic))
-        if(!(pedestrians?.walkers > 0 && pedestrians?.crossers > 0 && pedestrians?.cyclists > 0))
-            throw new Error('Pedestrians missing: ' + JSON.stringify(pedestrians))
-        if(!(roadProps?.dashes > 0 && roadProps?.crossings === 4 && roadProps?.utilityPoles > 0))
-            throw new Error('Road props missing: ' + JSON.stringify(roadProps))
-        if(!(airport?.runwayLights > 0 && airport?.service > 0))
-            throw new Error('Airport extras missing: ' + JSON.stringify(airport))
-        if(!(effects?.spray > 0 && effects?.sparkle > 0))
-            throw new Error('Effects missing: ' + JSON.stringify(effects))
+        assert((vegetation?.total ?? 0) >= 200, 'Vegetation too thin: ' + vegetation?.total)
+        assert(wildlife?.flyingBirds > 0 && wildlife?.deer > 0 && wildlife?.fish > 0 && wildlife?.butterflies > 0, 'Wildlife missing: ' + JSON.stringify(wildlife))
+        assert(traffic?.moving > 0 && traffic?.parked > 0 && traffic?.bus === 1, 'Traffic missing: ' + JSON.stringify(traffic))
+        assert(pedestrians?.walkers > 0 && pedestrians?.crossers > 0 && pedestrians?.cyclists > 0, 'Pedestrians missing: ' + JSON.stringify(pedestrians))
+        assert(roadProps?.dashes > 0 && roadProps?.crossings === 4 && roadProps?.utilityPoles > 0, 'Road props missing: ' + JSON.stringify(roadProps))
+        assert(airport?.runwayLights > 0 && airport?.service > 0, 'Airport extras missing: ' + JSON.stringify(airport))
+        assert(effects?.spray > 0 && effects?.sparkle > 0, 'Effects missing: ' + JSON.stringify(effects))
     }
-    if(initial.cineBars !== 2)
-        throw new Error('Cinematic letterbox bars are missing')
-    if(parseFloat(initial.loaderProgress) < 99.5)
-        throw new Error('Loader did not reach 100% after boot; got ' + initial.loaderProgress)
 
+    // The ride rolls up to the welcome landmark on its own
+    await waitForStop(page, 0)
+    const welcome = await page.evaluate(() => document.querySelector('.js-reading-body')?.textContent ?? '')
+    assert(welcome.length > 40, 'Welcome panel is empty')
+
+    // Scrolling rides the scooter on, and it stops by itself at the next landmark
+    // (A new, deliberate scroll after a beat releases a landmark, so the test
+    // stops scrolling the moment the scooter arrives, as a reader would.)
+    await page.mouse.move(600, 450)
     await page.evaluate(() =>
     {
-        document.documentElement.style.scrollBehavior = 'auto'
+        window.__arrivals = []
         const tour = window.game.view.scrollTour
-        // Software rendering runs at a few fps; speed the capped ride pace up.
-        tour.paceScale = 40
-        const projects = document.getElementById('projects')
-        const education = document.getElementById('education')
-        const start = projects.getBoundingClientRect().top + window.scrollY
-        const end = education.getBoundingClientRect().top + window.scrollY
-        const startStop = tour.chapterStops.projects
-        const endStop = tour.chapterStops.education
-        const desiredProgress = 0.74
-        const segmentRatio = (desiredProgress - startStop) / (endStop - startStop)
-
-        // Calculate the page scroll that maps to a known ride progress using
-        // the same chapter mapping as production, then synchronously remeasure.
-        window.scrollTo(0, start + (end - start) * segmentRatio)
-        tour.measureScroll()
+        tour.events.on('arrive', (index) =>
+        {
+            window.__arrivals.push(index)
+            // Software rendering delivers queued wheel events late; keep them
+            // from releasing the hold this test is about to inspect
+            if(index === 1)
+                tour.holdStart = performance.now() + 4000
+        })
     })
-
-    await page.waitForFunction(() =>
-        window.game.view.scrollTour.targetProgress > 0.72,
-        null,
-        { timeout: 10000 }
-    )
-
-    await page.waitForFunction(() =>
-        Math.abs(window.game.view.scrollTour.progress - 0.70) < 0.001
-        && window.game.view.scrollTour.bannerPauseAt === 0.70
-        && window.game.view.scrollTour.storyFocusWeight > 0.99,
-        null,
-        { timeout: 90000 }
-    )
-    // Let the damped camera finish its final face-on rotation while the
-    // intentional banner dwell is still active.
-    await page.waitForTimeout(300)
-
-    const midRide = await page.evaluate(() =>
+    const rideStart = Date.now()
+    while(Date.now() - rideStart < 120000)
     {
-        const game = window.game
-        return {
-            progress: game.view.scrollTour.progress,
-            rider: game.world.visualVehicle.group.position.toArray(),
-            camera: game.view.camera.position.toArray(),
-            wheel: game.world.visualVehicle.wheels[0].spinner.rotation.z,
-            storyFocusWeight: game.view.scrollTour.storyFocusWeight,
-            storyFocusStop: game.view.scrollTour.storyFocusStop,
-            focusStops: game.view.scrollTour.storyFocusStops.length,
-            bannerPauseAt: game.view.scrollTour.bannerPauseAt,
-            bannerPauseCount: game.view.scrollTour.bannerPauseCount,
-            bannerFacingDot: (() => {
-                const stop = game.view.scrollTour.storyFocusStops.find(item => item.t === 0.70)
-                const viewDirection = game.view.camera.getWorldDirection(game.view.scrollTour.cameraTarget.clone())
-                return viewDirection.dot(stop.normal.clone().negate())
-            })()
-        }
-    })
-
-    const positionChange = Math.hypot(
-        midRide.rider[0] - initial.rider[0],
-        midRide.rider[2] - initial.rider[2]
-    )
-    const cameraChange = Math.hypot(
-        midRide.camera[0] - initial.camera[0],
-        midRide.camera[1] - initial.camera[1],
-        midRide.camera[2] - initial.camera[2]
-    )
-
-    if(positionChange < 20)
-        throw new Error('Scooter did not ride along the road when scrolling; moved ' + positionChange.toFixed(2))
-    if(cameraChange < 10)
-        throw new Error('Chase camera did not follow the scroll journey; moved ' + cameraChange.toFixed(2))
-    if(Math.abs(midRide.wheel - initial.wheel) < 10)
-        throw new Error('Scooter wheel animation is not connected to scroll progress')
-    if(midRide.focusStops !== 11)
-        throw new Error('Camera story focus keyframes missing; got ' + midRide.focusStops)
-    if(midRide.storyFocusWeight < 0.99)
-        throw new Error('Camera did not settle on the physical roadside banner; focus=' + midRide.storyFocusWeight)
-    if(midRide.bannerPauseAt !== 0.70 || midRide.bannerPauseCount < 1)
-        throw new Error('Scroll did not pause at the project banner for reading')
-    if(midRide.bannerFacingDot < 0.97)
-        throw new Error('Camera is not facing the banner directly; dot=' + midRide.bannerFacingDot.toFixed(3))
-
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight - window.innerHeight))
-    await page.waitForFunction(() => window.game.view.scrollTour.progress > 0.96, null, { timeout: 90000 })
-
-    const endRide = await page.evaluate(() => ({
-        progress: window.game.view.scrollTour.progress,
-        chapters: Array.from(document.querySelectorAll('section[data-chapter]')).map(section => section.id),
-        contact: document.querySelector('.js-contact-card')?.textContent
+        if(await page.evaluate(() => window.__arrivals.includes(1)))
+            break
+        await page.mouse.wheel(0, 240)
+        await page.waitForTimeout(200)
+    }
+    await waitForStop(page, 1, 30000)
+    const firstStop = await page.evaluate(() => ({
+        rider: window.game.world.visualVehicle.group.position.toArray(),
+        wheel: window.game.world.visualVehicle.wheels[0].spinner.rotation.z,
+        title: document.querySelector('.js-reading-body h2, .js-reading-body h3')?.textContent ?? ''
     }))
+    const travelled = Math.hypot(firstStop.rider[0] - initial.rider[0], firstStop.rider[2] - initial.rider[2])
+    assert(travelled > 20, 'Scooter did not ride when scrolling; moved ' + travelled.toFixed(2))
+    assert(Math.abs(firstStop.wheel - initial.wheel) > 1, 'Wheels did not turn with the ride')
+    assert(firstStop.title.length > 0, 'Reading panel opened without content')
 
-    if(!endRide.chapters.includes('contact'))
-        throw new Error('Contact chapter missing from the scroll route')
-    if(!endRide.contact?.includes('tanushchawla16@gmail.com'))
-        throw new Error('Resume contact details were not rendered')
+    // A landmark holds against the tail of a scroll gesture and lets go only
+    // to a new, deliberate one after a beat (timing is forced: software
+    // rendering is too slow to rely on real gaps between wheel events)
+    const hold = await page.evaluate(() =>
+    {
+        const tour = window.game.view.scrollTour
+        tour.holdStart = performance.now()
+        tour.push(4, true)
+        const tooSoon = tour.holding
+        tour.holdStart = performance.now() - 5000
+        tour.push(4, false)
+        const sameGesture = tour.holding
+        tour.push(4, true)
+        return { tooSoon, sameGesture, fresh: tour.holding }
+    })
+    assert(hold.tooSoon === 1 && hold.sameGesture === 1, 'The ride skipped a landmark mid-gesture: ' + JSON.stringify(hold))
+    assert(hold.fresh === null, 'A fresh scroll did not release the landmark')
 
-    if(pageErrors.length)
-        throw new Error('Browser errors: ' + pageErrors.join(' | '))
-    if(consoleErrors.length)
-        throw new Error('Console errors: ' + consoleErrors.join(' | ').slice(0, 900))
+    // Continue button rides to the next landmark
+    await page.click('[data-reading="next"]')
+    await waitForStop(page, 2)
 
-    console.log(JSON.stringify({
-        status: 'PASS',
-        backend: initial.backend,
-        frames: initial.frames,
-        chapters: initial.chapters,
-        resumeSections: {
-            skills: initial.skills,
-            experience: initial.experience,
-            projects: initial.projects,
-            projectZones: initial.projectZones,
-            certifications: initial.certifications,
-            achievements: initial.achievements
-        },
-        scrollRide: {
-            midProgress: Number(midRide.progress.toFixed(3)),
-            riderTravelled: Number(positionChange.toFixed(2)),
-            cameraTravelled: Number(cameraChange.toFixed(2)),
-            wheelsAnimated: Math.abs(midRide.wheel - initial.wheel) > 10,
-            signFocus: { weight: Number(midRide.storyFocusWeight.toFixed(3)), stop: midRide.storyFocusStop, pauseAt: midRide.bannerPauseAt, pauseCount: midRide.bannerPauseCount, facingDot: Number(midRide.bannerFacingDot.toFixed(3)) },
-            endProgress: Number(endRide.progress.toFixed(3))
-        },
-        triangles: initial.triangles,
-        visualEffects: {
-            loaderStage: initial.loaderStage,
-            loaderProgress: initial.loaderProgress,
-            scrollReactiveLightNodes: initial.energyNodes,
-            ambientMotes: initial.ambientMotes,
-            inWorldStoryBoards: initial.storyBoards,
-            maxBannerLines: initial.maxBannerLines,
-            facadeProjectLabels: initial.facadeLabels,
-            animatedEnergyGates: initial.riftGates,
-            foregroundPanelsHidden: initial.foregroundPanelsHidden && initial.projectPopupHidden,
-            parkedAircraft: initial.aircraft,
-            floatingInformationCardsRemoved: !initial.flyingNote && !initial.airportPamphlet
+    // Pause holds the ride; resume releases it
+    await page.click('.dock-button[aria-label="Pause the ride"]')
+    assert(await page.evaluate(() => window.game.view.scrollTour.paused === true), 'Pause did not pause the ride')
+    const pausedAt = await page.evaluate(() => window.game.view.scrollTour.motion.position)
+    await page.mouse.wheel(0, 400)
+    await page.waitForTimeout(500)
+    assert(await page.evaluate((at) => Math.abs(window.game.view.scrollTour.motion.position - at) < 0.05, pausedAt), 'Scrolling moved a paused ride')
+    await page.click('.journey-dock [aria-pressed="true"]')
+    assert(await page.evaluate(() => window.game.view.scrollTour.paused === false), 'Resume did not release the ride')
+
+    // Stops menu jumps across the map with a cut
+    await page.click('.dock-button[aria-controls="journey-destinations"]')
+    await page.click('#journey-destinations .destination[data-stop="7"]')
+    await waitForStop(page, 7)
+
+    // Keyboard: arrow right goes on, arrow left comes back
+    await page.mouse.click(300, 500)
+    await page.keyboard.press('ArrowRight')
+    await waitForStop(page, 8)
+    await page.keyboard.press('ArrowLeft')
+    await waitForStop(page, 7)
+
+    // Every reading pose keeps the board in clear view
+    const sightLines = await page.evaluate(async () =>
+    {
+        const tour = window.game.view.scrollTour
+        const result = []
+        for(let index = 0; index < tour.stops.length; index++)
+        {
+            tour.place(index)
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const check = tour.validateStop(index)
+            result.push({ index, samples: check.samples, blocked: check.blocked })
         }
-    }, null, 2))
+        return result
+    })
+    const blocked = sightLines.filter(line => line.blocked > 0)
+    assert(!blocked.length, 'Boards hidden behind scenery: ' + JSON.stringify(blocked))
+
+    // The finale carries the real contact details
+    const contact = await page.evaluate(() => document.querySelector('.js-reading-body')?.textContent ?? '')
+    assert(contact.includes('tanushchawla16@gmail.com'), 'Contact panel is missing the email address')
+
+    // Quality can be changed live without errors
+    await page.click('.dock-button[aria-controls="journey-quality"]')
+    await page.click('#journey-quality [data-quality="balanced"]')
+    await page.waitForFunction(() => window.game.quality.tier === 'balanced', null, { timeout: 10000 })
+    const framesBefore = await page.evaluate(() => window.game.ticker.frame)
+    await page.waitForFunction((before) => window.game.ticker.frame > before + 5, framesBefore, { timeout: 60000 })
+    // The quality menu is a radio group: it stays open after a choice
+    if(await page.locator('#journey-quality').isHidden())
+        await page.click('.dock-button[aria-controls="journey-quality"]')
+    await page.click('#journey-quality [data-quality="auto"]')
+    await page.waitForFunction(() => window.game.quality.auto === true, null, { timeout: 10000 })
+    await page.keyboard.press('Escape')
+    assert(await page.locator('#journey-quality').isHidden(), 'Escape did not close the quality menu')
+
+    assert(!desktop.pageErrors.length, 'Browser errors: ' + desktop.pageErrors.join(' | '))
+    assert(!desktop.consoleErrors.length, 'Console errors: ' + desktop.consoleErrors.join(' | ').slice(0, 900))
+
+    report.desktop = {
+        backend: initial.backend,
+        tier: initial.tier,
+        triangles: initial.triangles,
+        travelledToSecondStop: Number(travelled.toFixed(2)),
+        sightLines: sightLines.map(line => `${line.index}:${line.blocked}/${line.samples}`).join(' '),
+        fps: await page.evaluate(() => Number((1 / window.game.ticker.rawDeltaAverage).toFixed(1)))
+    }
+    await desktop.context.close()
+
+    // ------------------------------------------------------------------ phone
+    if(process.env.SMOKE_MOBILE !== '0')
+    {
+        const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+        await phone.page.evaluate(() => window.game.view.scrollTour.place(3))
+        await waitForStop(phone.page, 3)
+        const sheet = await phone.page.evaluate(() =>
+        {
+            const rect = document.querySelector('.js-reading-panel').getBoundingClientRect()
+            const dock = document.querySelector('.journey-dock').getBoundingClientRect()
+            return { top: rect.top, bottom: rect.bottom, width: rect.width, dockBottom: dock.bottom, height: window.innerHeight, overflow: document.documentElement.scrollWidth > window.innerWidth }
+        })
+        assert(sheet.top > sheet.height * 0.4, 'Phone panel should be a bottom sheet; top=' + sheet.top)
+        assert(sheet.width <= 390 && !sheet.overflow, 'Phone layout overflows horizontally')
+        assert(sheet.dockBottom <= sheet.height, 'Dock is off screen on the phone')
+        assert(await phone.page.evaluate(() => window.game.view.scrollTour.validateStop(3).blocked === 0), 'Board hidden on the phone')
+        assert(!phone.pageErrors.length, 'Phone browser errors: ' + phone.pageErrors.join(' | '))
+        assert(!phone.consoleErrors.length, 'Phone console errors: ' + phone.consoleErrors.join(' | ').slice(0, 900))
+        report.phone = { tier: await phone.page.evaluate(() => window.game.quality.tier), sheetTop: Math.round(sheet.top) }
+        await phone.context.close()
+    }
+
+    console.log(JSON.stringify({ status: 'PASS', ...report }, null, 2))
 }
 finally
 {

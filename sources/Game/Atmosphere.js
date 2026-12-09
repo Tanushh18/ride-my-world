@@ -88,7 +88,7 @@ export class Atmosphere
     {
         const tour = this.game.view?.scrollTour
         const target = tour?.active ? tour.progress : this.progress
-        const delta = Math.min(this.game.ticker.delta || 0, 0.1)
+        const delta = Math.min(this.game.ticker.rawDelta || 0, 0.1)
         const before = this.progress
         this.progress += (target - this.progress) * (1 - Math.exp(-delta * 1.6))
         if(Math.abs(this.progress - before) < 1e-5 && this.applied)

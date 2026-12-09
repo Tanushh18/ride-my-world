@@ -193,7 +193,7 @@ export class Rendering
     render()
     {
         const ticker = this.game.ticker
-        this.game.quality.sample(ticker.delta, ticker.elapsed)
+        this.game.quality.sample(ticker.rawDelta, ticker.elapsed)
         this.renderer.toneMappingExposure = this.exposure
 
         if(this.pipeline)

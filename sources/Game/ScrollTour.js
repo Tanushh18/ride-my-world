@@ -28,6 +28,24 @@ const MAGNET_IDLE_MS = 380
 const FADE_CUT_DISTANCE = 70
 
 const isInteractive = (target) => Boolean(target?.closest?.('.reading-panel, .journey-dock, .journey-sheet, .destinations-menu, .quality-menu, input, textarea, select, [contenteditable="true"]'))
+// Surfaces that scroll their own content under the wheel
+const OWN_SCROLL = '.reading-panel, .journey-sheet, .destinations-menu, .quality-menu, input, textarea, select, [contenteditable="true"]'
+
+/** True when something between `target` and `root` can still scroll by `delta`. */
+const canScrollWithin = (target, root, delta) =>
+{
+    for(let node = target; node && node !== root.parentElement; node = node.parentElement)
+    {
+        if(!(node instanceof HTMLElement) || node.scrollHeight <= node.clientHeight + 1)
+            continue
+        const overflow = getComputedStyle(node).overflowY
+        if(overflow !== 'auto' && overflow !== 'scroll')
+            continue
+        if(delta > 0 ? node.scrollTop + node.clientHeight < node.scrollHeight - 1 : node.scrollTop > 0)
+            return true
+    }
+    return false
+}
 
 /**
  * The journey controller: one scooter, one road, one source of motion.
@@ -80,6 +98,7 @@ export class ScrollTour
         this.panelIndex = null
         this.lastInputAt = 0
         this.lastWheelAt = 0
+        this.surfaceInputAt = -Infinity
         this.distance = this.motion.position
 
         // Compatibility with systems that read the old tour fields
@@ -145,10 +164,22 @@ export class ScrollTour
     {
         this.onWheel = (event) =>
         {
-            if(event.ctrlKey || isInteractive(event.target) || document.documentElement.classList.contains('is-awaiting-start'))
+            if(event.ctrlKey || document.documentElement.classList.contains('is-awaiting-start'))
                 return
             const lineHeight = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
             const delta = (Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX) * lineHeight
+            const surface = event.target?.closest?.(OWN_SCROLL)
+            if(surface)
+            {
+                // Panels and menus scroll their own text. Once they cannot,
+                // stop the page underneath from scrolling natively: the scroll
+                // listener would read that as a seek along the road.
+                if(!canScrollWithin(event.target, surface, delta))
+                    event.preventDefault()
+                this.surfaceInputAt = performance.now()
+                return
+            }
+            // Anywhere else, the dock included, the wheel rides
             event.preventDefault()
             const now = performance.now()
             const fresh = now - this.lastWheelAt > GESTURE_GAP_MS
@@ -161,6 +192,8 @@ export class ScrollTour
         {
             if(isInteractive(event.target) || event.touches.length !== 1)
             {
+                if(isInteractive(event.target))
+                    this.surfaceInputAt = performance.now()
                 this.touch = null
                 return
             }
@@ -237,8 +270,16 @@ export class ScrollTour
             // Anything else is the scrollbar, find-in-page or an anchor: a seek.
             if(this.syncedScrollY !== null && Math.abs(window.scrollY - this.syncedScrollY) < 4)
                 return
-            if(performance.now() - this.lastWheelAt < 160 || this.touch)
+            const now = performance.now()
+            if(now - this.lastWheelAt < 160 || this.touch)
                 return
+            // A drag or wheel on the reading sheet can chain into the page
+            // when the sheet has nothing left to scroll: that is not a seek
+            if(now - this.surfaceInputAt < 900)
+            {
+                this.syncScroll(true)
+                return
+            }
             this.seek(this.progressForScroll(window.scrollY))
         }
 
@@ -373,7 +414,10 @@ export class ScrollTour
         const metres = this.stopMetres[index]
         this.paused = false
         if(this.holding === index)
+        {
+            this.emitState()
             return
+        }
         this.holding = null
         this.bannerPauseAt = null
         this.released = null
@@ -745,7 +789,7 @@ export class ScrollTour
             stopSide: this.focusIndex !== null ? this.stops[this.focusIndex].side : 0,
             focus: this.storyFocusWeight,
             progress: t,
-            delta: this.game.ticker.delta,
+            delta: Math.min(this.game.ticker.rawDelta || 1 / 60, 0.1),
             reducedMotion: this.reducedMotion
         })
     }
@@ -798,7 +842,9 @@ export class ScrollTour
 
     update(camera, immediate = false)
     {
-        const delta = Math.min(this.game.ticker.delta || 1 / 60, 1 / 20)
+        // Real frame time: a slow device must ride at the right pace, not in
+        // slow motion. stepMotion is stable up to 0.1 s steps.
+        const delta = Math.min(this.game.ticker.rawDelta || 1 / 60, 0.1)
 
         if(this.introRunning)
         {

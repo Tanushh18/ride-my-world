@@ -5,6 +5,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { stops, BOARD_SIZE, BOARD_OFFSET, BOARD_HEIGHT } from '../Journey/stops.js'
 import { stopGeometry } from '../Journey/geometry.js'
 import { WorldLife } from './Life/WorldLife.js'
+import { createParticles } from './particles.js'
+import { mergeStatic } from './mergeStatic.js'
 
 const smoothstep = (edge0, edge1, value) =>
 {
@@ -28,9 +30,8 @@ export class ScrollWorld
         this.waterfallStreams = []
         this.riverMaterial = null
         this.energyInstances = null
-        this.moteGeometry = null
-        this.moteBaseY = new Float32Array(0)
-        this.motePhase = new Float32Array(0)
+        this.motes = null
+        this.leaves = null
         this.storyBoards = []
         this.storyBoardData = []
         this.riftGates = []
@@ -746,6 +747,8 @@ export class ScrollWorld
                 }
             }
 
+            // Trim, ledges and storefronts are static: one draw call per material
+            mergeStatic(assembly)
             this.group.add(assembly)
         })
 
@@ -950,6 +953,7 @@ export class ScrollWorld
                     car.add(hub)
                 }
             }
+            mergeStatic(car)
             this.group.add(car)
         }
         ;[
@@ -972,6 +976,7 @@ export class ScrollWorld
                 addBox(bench, new THREE.BoxGeometry(0.1, 0.55, 0.72), steel, x, 0.31, 0)
                 addBox(bench, new THREE.BoxGeometry(0.14, 0.11, 0.85), steel, x, 0.53, 0)
             }
+            mergeStatic(bench)
             this.group.add(bench)
         }
         addBench(0.775, 1)
@@ -1423,6 +1428,7 @@ export class ScrollWorld
                 node.receiveShadow = true
             }
         })
+        mergeStatic(campus)
         this.group.add(campus)
     }
 
@@ -1517,6 +1523,7 @@ export class ScrollWorld
                 node.receiveShadow = true
             }
         })
+        mergeStatic(terminal)
         this.group.add(terminal)
         this.addParkedAircraft(end)
     }
@@ -1749,58 +1756,101 @@ export class ScrollWorld
 
     addAmbientParticles()
     {
-        // Tiny firefly-like particles form a shallow volumetric atmosphere.
-        // World positions stay anchored to the road while each mote floats.
-        const count = 300
-        const positions = new Float32Array(count * 3)
-        const colors = new Float32Array(count * 3)
-        this.moteBaseY = new Float32Array(count)
-        this.motePhase = new Float32Array(count)
+        // Firefly-like motes form a shallow volumetric atmosphere. World
+        // positions stay anchored to the road; the float and the flicker run
+        // in the vertex/fragment shader, so the CPU does no per-mote work.
+        const budget = this.game.quality.particles ?? 1
+        const count = Math.max(60, Math.round(300 * budget))
+        const time = this.game.ticker.elapsedUniform
 
         const fract = value => value - Math.floor(value)
         const seeded = index => fract(Math.sin(index * 127.1 + 311.7) * 43758.5453)
+
+        this.motes = createParticles(count, {
+            size: 0.105,
+            opacity: 0.62,
+            itemSize: 4,
+            positionNode: base => base.xyz.add(vec3(0, tslSin(time.mul(0.8).add(base.w)).mul(0.24), 0)),
+            alphaNode: base => tslSin(time.mul(1.7).add(base.w.mul(3))).mul(0.5).add(0.5).mul(0.55).add(0.45)
+        })
+        const positions = this.motes.particles.position.array
+        const colors = this.motes.particles.color.array
+        const tint = new THREE.Color()
 
         for(let index = 0; index < count; index++)
         {
             const t = 0.01 + seeded(index + 11) * 0.98
             const frame = this.routeFrame(t)
             const sideOffset = (seeded(index + 97) * 2 - 1) * (7 + seeded(index + 251) * 16)
-            const height = 0.6 + seeded(index + 401) * 10.5
             const position = frame.position.clone().addScaledVector(frame.side, sideOffset)
-            const offset = index * 3
 
-            positions[offset] = position.x
-            positions[offset + 1] = height
-            positions[offset + 2] = position.z
-            this.moteBaseY[index] = height
-            this.motePhase[index] = seeded(index + 997) * Math.PI * 2
+            positions[index * 4] = position.x
+            positions[index * 4 + 1] = 0.6 + seeded(index + 401) * 10.5
+            positions[index * 4 + 2] = position.z
+            positions[index * 4 + 3] = seeded(index + 997) * Math.PI * 2
 
-            const tint = index % 4 === 0 ? new THREE.Color('#8de8d5') : new THREE.Color('#ffe0ae')
-            colors[offset] = tint.r
-            colors[offset + 1] = tint.g
-            colors[offset + 2] = tint.b
+            tint.set(index % 4 === 0 ? '#8de8d5' : '#ffe0ae')
+            colors[index * 3] = tint.r
+            colors[index * 3 + 1] = tint.g
+            colors[index * 3 + 2] = tint.b
         }
-
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-        geometry.attributes.position.setUsage(THREE.DynamicDrawUsage)
-
-        const material = new THREE.PointsMaterial({
-            size: 0.105,
-            sizeAttenuation: true,
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.62,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-        })
-
-        this.moteGeometry = geometry
-        this.motes = new THREE.Points(geometry, material)
-        this.motes.frustumCulled = false
-        this.motes.renderOrder = 4
+        this.motes.particles.position.setUsage(THREE.StaticDrawUsage)
+        this.moteCount = count
         this.group.add(this.motes)
+
+        this.addFallingLeaves(budget, time, seeded)
+    }
+
+    addFallingLeaves(budget, time, seeded)
+    {
+        // Leaves drifting down through the forest stretch. Each leaf falls on
+        // its own loop with a sideways flutter; all of it is shader work.
+        const count = Math.max(24, Math.round(150 * budget))
+        const fall = base => time.mul(0.075).add(base.w.mul(0.159)).fract()
+        this.leaves = createParticles(count, {
+            size: 0.13,
+            opacity: 0.9,
+            additive: false,
+            itemSize: 4,
+            positionNode: base =>
+            {
+                const f = fall(base)
+                const flutter = tslSin(time.mul(1.3).add(base.w.mul(5)))
+                return vec3(
+                    base.x.add(flutter.mul(0.55)).add(f.mul(1.6)),
+                    base.y.mul(float(1).sub(f)).add(0.08),
+                    base.z.add(tslSin(time.mul(0.9).add(base.w.mul(3))).mul(0.4))
+                )
+            },
+            alphaNode: base =>
+            {
+                const f = fall(base)
+                return f.smoothstep(0, 0.06).mul(float(1).sub(f.smoothstep(0.88, 1)))
+            }
+        })
+        const positions = this.leaves.particles.position.array
+        const colors = this.leaves.particles.color.array
+        const palette = ['#c8a646', '#9bb24c', '#d4823f', '#7f9d3e'].map(value => new THREE.Color(value))
+
+        for(let index = 0; index < count; index++)
+        {
+            const t = 0.02 + seeded(index + 1301) * 0.43
+            const frame = this.routeFrame(t)
+            const side = seeded(index + 1307) > 0.5 ? 1 : -1
+            const position = frame.position.clone().addScaledVector(frame.side, side * (3 + seeded(index + 1319) * 13))
+            positions[index * 4] = position.x
+            positions[index * 4 + 1] = 4.5 + seeded(index + 1327) * 4.5
+            positions[index * 4 + 2] = position.z
+            positions[index * 4 + 3] = seeded(index + 1361) * Math.PI * 2
+
+            const colour = palette[index % palette.length]
+            colors[index * 3] = colour.r
+            colors[index * 3 + 1] = colour.g
+            colors[index * 3 + 2] = colour.b
+        }
+        this.leaves.particles.position.setUsage(THREE.StaticDrawUsage)
+        this.leafCount = count
+        this.group.add(this.leaves)
     }
 
     animateEffects()
@@ -1833,13 +1883,13 @@ export class ScrollWorld
             this.energyInstances.instanceMatrix.needsUpdate = true
         }
 
-        if(this.moteGeometry)
+        if(this.motes)
         {
-            const positions = this.moteGeometry.attributes.position
-            for(let index = 0; index < this.moteBaseY.length; index++)
-                positions.array[index * 3 + 1] = this.moteBaseY[index] + Math.sin(time * 0.8 + this.motePhase[index]) * 0.24
-            positions.needsUpdate = true
+            // Motes glow a little more as the light turns golden
+            this.motes.material.opacity = 0.5 + 0.32 * smoothstep(0.55, 0.95, progress)
         }
+        if(this.leaves)
+            this.leaves.visible = progress < 0.52
 
         for(const gate of this.riftGates)
         {

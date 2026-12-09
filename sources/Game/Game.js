@@ -18,6 +18,7 @@ import { Materials } from './Materials.js'
 import { World } from './World/World.js'
 import { Atmosphere } from './Atmosphere.js'
 import { buildGroundMask } from './World/GroundMask.js'
+import { DetailCulling } from './World/DetailCulling.js'
 import { ProjectCard } from './Interface/ProjectCard.js'
 import palette from '../data/palette.js'
 
@@ -125,6 +126,9 @@ export class Game
 
         // Time of day along the road; needs the sky, the world's lights and the renderer
         this.atmosphere = new Atmosphere()
+
+        // Skip details too small or too deep in the haze to see (draw calls)
+        this.detailCulling = new DetailCulling(this.scene)
 
         this.rendering.setPostProcessing()
         this.setLoadingStage('ready', 'The road is yours', 'Almost there · your journey is ready.')
