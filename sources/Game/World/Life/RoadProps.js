@@ -39,8 +39,8 @@ export class RoadProps
         this.mats = {
             paint: new THREE.MeshBasicMaterial({ color: '#f6e7cf' }),
             yellow: new THREE.MeshBasicMaterial({ color: '#f0c25b' }),
-            stud: new THREE.MeshStandardMaterial({ color: '#f5c46a', emissive: '#f5c46a', emissiveIntensity: 0.65, roughness: 0.3 }),
-            studWhite: new THREE.MeshStandardMaterial({ color: '#fff4e0', emissive: '#fff4e0', emissiveIntensity: 0.5, roughness: 0.3 }),
+            stud: new THREE.MeshStandardMaterial({ color: '#f5c46a', emissive: '#f5c46a', emissiveIntensity: 0.3, roughness: 0.3 }),
+            studWhite: new THREE.MeshStandardMaterial({ color: '#fff4e0', emissive: '#fff4e0', emissiveIntensity: 0.25, roughness: 0.3 }),
             steel: m('#6a787b', { roughness: 0.55, metalness: 0.4 }),
             darkSteel: m('#3f4a4e', { roughness: 0.6, metalness: 0.35 }),
             concrete: m('#b9aaa4', { roughness: 0.95 }),
@@ -148,7 +148,7 @@ export class RoadProps
                     edgeStuds.push({ x: p.x, y: 0.19, z: p.z, sx: 1, sy: 1, sz: 1 })
                 }
         }
-        const stud = new THREE.CylinderGeometry(0.075, 0.09, 0.04, 8)
+        const stud = new THREE.CylinderGeometry(0.06, 0.075, 0.03, 8)
         ctx.instance('LaneDashes', this.box, this.mats.paint, dashes, { castShadow: false })
         ctx.instance('CentreStuds', stud, this.mats.stud, studs, { castShadow: false })
         ctx.instance('EdgeStuds', stud, this.mats.studWhite, edgeStuds, { castShadow: false })

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, attribute, color, cos, mix, sin, step, uniform, varying, vec2, vec3, vertexIndex } from 'three/tsl'
+import { Fn, attribute, color, cos, mix, sin, step, texture, uniform, varying, vec2, vec3, vertexIndex } from 'three/tsl'
 import { Game } from '../Game.js'
 import { MeshStylizedMaterial } from '../Materials/MeshStylizedMaterial.js'
 import palette from '../../data/palette.js'
@@ -98,6 +98,13 @@ export class Grass
         this.windStrength = uniform(0.32)
         this.windSpeed = uniform(1.5)
 
+        // Where grass may grow (see GroundMask.js). Until the world provides
+        // one, a single white texel lets it grow everywhere.
+        const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+        blank.needsUpdate = true
+        this.maskTexture = texture(blank)
+        this.maskBounds = uniform(new THREE.Vector4(-1, -1, 2, 2))
+
         const seed = attribute('aSeed', 'float')
 
         // 1 on the tip vertex, 0 on the two base vertices
@@ -140,15 +147,19 @@ export class Grass
             const angle = seed.mul(Math.PI * 2)
             const facing = vec2(cos(angle), sin(angle))
 
-            const height = this.bladeHeight.mul(seed.mul(0.6).add(0.6)).mul(localTipness)
+            // Off the road, the pavements and the water
+            const maskUv = wrapped.sub(this.maskBounds.xy).div(this.maskBounds.zw)
+            const growth = this.maskTexture.sample(maskUv).level(0).r.smoothstep(0.25, 0.75)
+
+            const height = this.bladeHeight.mul(seed.mul(0.6).add(0.6)).mul(localTipness).mul(growth)
 
             const phase = wrapped.x.mul(0.16)
                 .add(wrapped.y.mul(0.11))
                 .add(this.game.ticker.elapsedUniform.mul(this.windSpeed))
             const wind = sin(phase).mul(0.6).add(sin(phase.mul(1.7)).mul(0.4))
-            const sway = facing.mul(wind).mul(this.windStrength).mul(localTipness)
+            const sway = facing.mul(wind).mul(this.windStrength).mul(localTipness).mul(growth)
 
-            const offset = facing.mul(side).mul(this.bladeWidth)
+            const offset = facing.mul(side).mul(this.bladeWidth).mul(growth)
 
             return vec3(
                 wrapped.x.add(offset.x).add(sway.x),
@@ -158,6 +169,12 @@ export class Grass
         })()
 
         this.setDebug()
+    }
+
+    setMask({ texture: maskTexture, bounds })
+    {
+        this.maskTexture.value = maskTexture
+        this.maskBounds.value.copy(bounds)
     }
 
     update()
