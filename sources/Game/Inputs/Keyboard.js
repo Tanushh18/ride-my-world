@@ -40,6 +40,11 @@ export class Keyboard
     {
         if(event.repeat)
             return
+        // In the guided ride the arrow keys, Space and P belong to the journey
+        // (next, previous, ride on). The physics car is only driven in the
+        // #debug free-drive playground; elsewhere it must not swallow them.
+        if(document.documentElement.classList.contains('is-tour-ready') && !/freedrive/i.test(window.location.hash))
+            return
 
         for(const action in bindings)
         {

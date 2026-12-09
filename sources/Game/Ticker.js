@@ -15,6 +15,12 @@ export class Ticker
         this.elapsed = 0
         this.delta = 1 / 60
         this.maxDelta = 1 / 30
+        // Real frame time (only guarded against tab switches). Physics uses the
+        // clamped delta; the guided ride and the frame-rate governor use this,
+        // so a slow device rides at the right pace instead of in slow motion.
+        this.rawDelta = 1 / 60
+        this.rawDeltaAverage = this.rawDelta
+        this.lastRawDeltas = []
         this.deltaAverage = this.delta
         this.frame = 0
         this.lastDeltas = []
@@ -31,6 +37,7 @@ export class Ticker
     {
         const elapsed = elapsedMilliseconds / 1000
 
+        this.rawDelta = Math.max(0, Math.min(elapsed - this.elapsed, 0.25))
         this.delta = Math.min(elapsed - this.elapsed, this.maxDelta)
         this.elapsed = elapsed
         this.frame++
@@ -40,6 +47,10 @@ export class Ticker
         if(this.lastDeltas.length > 30)
             this.lastDeltas.shift()
         this.deltaAverage = this.lastDeltas.reduce((total, value) => total + value, 0) / this.lastDeltas.length
+        this.lastRawDeltas.push(this.rawDelta)
+        if(this.lastRawDeltas.length > 30)
+            this.lastRawDeltas.shift()
+        this.rawDeltaAverage = this.lastRawDeltas.reduce((total, value) => total + value, 0) / this.lastRawDeltas.length
 
         this.elapsedUniform.value = this.elapsed
         this.deltaUniform.value = this.delta

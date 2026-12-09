@@ -339,7 +339,7 @@ export class Pedestrians
         entry.person.rotation.y = frame.yaw
         // Fade in/out at the ends rather than popping
         const fade = Math.min(1, distance / 5, (length - distance) / 5)
-        const clear = this.ctx.clearance(t, -1, tour)
+        const clear = this.ctx.clearance(t, -1, tour, position)
         entry.person.scale.setScalar(Math.max(0.001, fade * clear))
         // Pedalling and wheel spin
         const rider = entry.person.children.find(child => child.userData.legL)
@@ -367,7 +367,7 @@ export class Pedestrians
                 : entry.kind === 'waiter' ? LAYOUT.busStop.side
                     : entry.kind === 'seated' ? LAYOUT.cafe.side
                         : entry.kind === 'cyclist' ? -1 : 0
-            const clear = entry.kind === 'cyclist' ? 1 : this.ctx.clearance(entry.kind === 'walker' ? reference : t, side, tour)
+            const clear = entry.kind === 'cyclist' ? 1 : this.ctx.clearance(entry.kind === 'walker' ? reference : t, side, tour, entry.person.position)
             entry.clear = clear
             const shown = visible && clear > 0.04
             if(entry.person.visible !== shown)

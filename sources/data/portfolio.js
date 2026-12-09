@@ -65,21 +65,20 @@ export default {
                 icon: '◈',
                 title: 'Tools & cloud',
                 description: 'Engineering workflow, containerization, cloud and notebooks.',
-                tags: ['Git', 'Docker', 'Microsoft Azure', 'Jupyter Notebook']
+                tags: ['Git', 'Docker', 'Microsoft Azure', 'Jupyter']
             }
         ]
     },
     experience: [
         {
             title: 'Backend Developer',
-            company: 'Product-Based Company',
+            company: 'CashKaro',
             dates: 'July 2026 – Present',
             location: '',
             kind: 'PROFESSIONAL EXPERIENCE',
             bullets: [
-                'Develop and maintain backend services and REST APIs powering a production-grade product platform.',
-                'Collaborate with cross-functional teams to design scalable, maintainable server-side architecture.',
-                'Work across databases and cloud infrastructure to improve application performance and reliability.'
+                'Build and maintain backend services and REST APIs for a production platform.',
+                'Work with databases and cloud infrastructure to improve performance and reliability.'
             ]
         },
         {
@@ -89,20 +88,18 @@ export default {
             location: 'Gurugram, India',
             kind: 'INTERNSHIP',
             bullets: [
-                'Analysed IT operations datasets to identify recurring incident patterns and service delivery trends.',
-                'Performed data cleaning, preprocessing, and exploratory data analysis using Python and Excel.',
-                'Applied machine learning techniques to automate ticket categorisation and priority prediction.'
+                'Cleaned and analysed IT operations data with Python and Excel to find recurring incident patterns.',
+                'Applied machine learning to automate ticket categorisation and priority prediction.'
             ]
         },
         {
-            title: 'Software Development Intern (SDE)',
+            title: 'Software Development Intern',
             company: 'Bluestock Fintech',
             dates: 'April 2025 – May 2025',
             location: 'Remote',
             kind: 'INTERNSHIP',
             bullets: [
-                'Contributed to backend development for fintech applications using Node.js and REST APIs.',
-                'Designed and queried MongoDB collections supporting core financial application workflows.'
+                'Built fintech backend features with Node.js, REST APIs and MongoDB.'
             ]
         }
     ],
@@ -113,14 +110,13 @@ export default {
             category: 'REAL ESTATE · FULL-STACK + AI',
             title: 'GGN Home',
             subtitle: 'AI-Powered Real Estate Platform',
-            description: 'A live full-stack real estate platform supporting property listings, analytics workflows, and intelligent search.',
+            description: 'A live full-stack real estate platform with property listings, search, role-based dashboards and AI recommendations.',
             details: [
-                'Built and shipped the production platform with Node.js, Express.js, and MongoDB.',
-                'Implemented role-based dashboards for Admins, Agents, and Users with granular listing management.',
-                'Developed an AI-based recommendation engine that matches listings to user preferences.',
-                'Applied EDA, regression, and clustering to model real estate pricing trends.'
+                'Built and deployed a full-stack platform with listings, search and role-based dashboards for Admins, Agents and Users.',
+                'Developed an AI recommendation engine.',
+                'Used regression and clustering to model real estate pricing trends.'
             ],
-            tags: ['Python', 'SQL', 'React.js', 'Node.js', 'Express.js', 'MongoDB', 'Power BI'],
+            tags: ['React.js', 'Node.js', 'Express.js', 'MongoDB', 'Python', 'Power BI'],
             links: [
                 { label: 'Live platform', url: 'https://www.ggnhome.com', primary: true }
             ],
@@ -134,8 +130,8 @@ export default {
             subtitle: 'NIDS',
             description: 'An end-to-end ML system that classifies network traffic as normal or attack traffic, including DoS, Probe, R2L, and U2R categories.',
             details: [
-                'Built preprocessing, feature-engineering, and model-training workflows using the NSL-KDD dataset.',
-                'Deployed inference as a Dockerised Flask web application for portable use.'
+                'Built an ML classifier for network traffic (Normal, DoS, Probe, R2L, U2R) with feature engineering on the NSL-KDD dataset.',
+                'Deployed it as a Dockerised Flask web app for portable inference.'
             ],
             tags: ['Python', 'Scikit-learn', 'Flask', 'Docker', 'NSL-KDD'],
             links: [
@@ -151,8 +147,8 @@ export default {
             subtitle: 'Context-aware research',
             description: 'An AI research agent combining large language models with vector-based semantic retrieval to produce context-aware responses.',
             details: [
-                'Built an end-to-end document pipeline for ingestion, embedding generation, and retrieval using LangChain and vector databases.',
-                'Used structured retrieval-augmented generation to improve factual grounding and reduce hallucinations.'
+                'Built an LLM agent with a document ingestion, embedding and retrieval pipeline using LangChain and vector databases.',
+                'Used retrieval-augmented generation to ground answers and reduce hallucinations.'
             ],
             tags: ['Python', 'LangChain', 'Vector Databases', 'LLMs', 'RAG'],
             links: [
@@ -213,7 +209,7 @@ export default {
             location: 'Madhya Pradesh, India',
             result: 'CGPA 8.59 / 10',
             dates: '',
-            details: 'Applied Machine Learning, Artificial Neural Networks, Deep Learning, Reinforcement Learning, Data Mining, DBMS, and Data Structures.'
+            details: 'Applied Machine Learning, Neural Networks, Deep Learning, Reinforcement Learning, Data Mining, DBMS and Data Structures.'
         },
         {
             title: 'Senior Secondary (Class XII), CBSE',
@@ -262,19 +258,14 @@ export default {
     ],
     achievements: [
         {
-            value: '500+',
-            title: 'DSA problems solved',
-            description: 'Across LeetCode and HackerRank, building depth in algorithmic problem-solving and time-complexity optimisation.'
-        },
-        {
             value: '04',
             title: 'Industry certifications',
-            description: 'Earned alongside full-time coursework, including three Microsoft Azure credentials spanning cloud fundamentals and AI application development.'
+            description: 'Three Microsoft Azure credentials spanning cloud fundamentals and AI application development (AI-102, AI-900, AZ-900), plus the Google IT Support Professional Certificate.'
         },
         {
             value: '8.59',
             title: 'B.Tech CGPA / 10',
-            description: 'Computer Science Engineering (AI & ML), while shipping production software and completing three industry internships.'
+            description: 'Computer Science Engineering (AI & Machine Learning) at VIT Bhopal University.'
         },
         {
             value: '90%',
@@ -284,7 +275,7 @@ export default {
         {
             value: 'LIVE',
             title: 'GGN Home platform',
-            description: 'Independently designed, built, and deployed a production real-estate platform with full-stack engineering, AI recommendations, and pricing analytics.',
+            description: 'Built and deployed a live real estate platform with role-based dashboards, an AI recommendation engine and pricing-trend models.',
             url: 'https://www.ggnhome.com'
         }
     ],

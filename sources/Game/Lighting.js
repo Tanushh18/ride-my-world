@@ -65,6 +65,16 @@ export class Lighting
         this.game.scene.add(this.light.target)
     }
 
+    setShadowMapSize(size)
+    {
+        if(!size || this.light.shadow.mapSize.x === size)
+            return
+        this.light.shadow.mapSize.set(size, size)
+        // The map is reallocated at the new size on the next shadow render
+        this.light.shadow.map?.dispose()
+        this.light.shadow.map = null
+    }
+
     update()
     {
         // Keep the shadow camera centred on the moving rider during the

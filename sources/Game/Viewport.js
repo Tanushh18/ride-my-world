@@ -8,9 +8,10 @@ import { Events } from './Events.js'
  */
 export class Viewport
 {
-    constructor(domElement)
+    constructor(domElement, quality = null)
     {
         this.domElement = domElement
+        this.quality = quality
         this.events = new Events()
         this.throttleDuration = 300
         this.throttleTimeout = null
@@ -35,6 +36,7 @@ export class Viewport
         this.width = this.domElement.offsetWidth
         this.height = this.domElement.offsetHeight
         this.ratio = this.width / this.height
-        this.pixelRatio = Math.min(window.devicePixelRatio, 2)
+        // The quality tier caps resolution (and the frame-time governor can trim it)
+        this.pixelRatio = this.quality ? this.quality.pixelRatio(window.devicePixelRatio || 1) : Math.min(window.devicePixelRatio, 2)
     }
 }

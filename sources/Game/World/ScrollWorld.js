@@ -1,7 +1,12 @@
 import * as THREE from 'three/webgpu'
-import { color as tslColor, mix as tslMix, uniform as tslUniform } from 'three/tsl'
+import { abs, attribute, color as tslColor, float, min as tslMin, mix as tslMix, mx_noise_float, positionWorld, sin as tslSin, uniform as tslUniform, uv as tslUv, vec2, vec3 } from 'three/tsl'
 import portfolio from '../../data/portfolio.js'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { stops, BOARD_SIZE, BOARD_OFFSET, BOARD_HEIGHT } from '../Journey/stops.js'
+import { stopGeometry } from '../Journey/geometry.js'
 import { WorldLife } from './Life/WorldLife.js'
+import { createParticles } from './particles.js'
+import { mergeStatic } from './mergeStatic.js'
 
 const smoothstep = (edge0, edge1, value) =>
 {
@@ -25,9 +30,8 @@ export class ScrollWorld
         this.waterfallStreams = []
         this.riverMaterial = null
         this.energyInstances = null
-        this.moteGeometry = null
-        this.moteBaseY = new Float32Array(0)
-        this.motePhase = new Float32Array(0)
+        this.motes = null
+        this.leaves = null
         this.storyBoards = []
         this.storyBoardData = []
         this.riftGates = []
@@ -91,10 +95,8 @@ export class ScrollWorld
 
     material(hexColor, options = {})
     {
-        // The world intentionally shares the portfolio's custom sunset fog.
-        // A node material applies that fog to the procedural architecture too,
-        // so distant buildings melt into the horizon rather than ending abruptly.
-        const fog = this.game.fog
+        // Physically based, lit by the sun, the sky fill and (on capable
+        // tiers) the sky's environment map; fogged by the shared scene fog.
         const baseColor = tslUniform(tslColor(hexColor))
         const material = new THREE.MeshStandardNodeMaterial({
             color: hexColor,
@@ -108,7 +110,10 @@ export class ScrollWorld
             emissiveIntensity: options.emissiveIntensity ?? 0
         })
 
-        material.colorNode = tslMix(baseColor, fog.colorUniform, fog.strengthNode)
+        // Fog is applied after lighting by scene.fogNode (see Fog.js); the
+        // uniform base colour stays so animated tints can still drive it
+        material.colorNode = baseColor
+        material.userData.baseColor = baseColor
         return material
     }
 
@@ -133,6 +138,10 @@ export class ScrollWorld
         warmRim.position.set(-95, 72, 108)
         warmRim.castShadow = false
         this.group.add(warmRim)
+
+        // The atmosphere drives both along the ride (morning to sunset)
+        this.skyFill = skyFill
+        this.warmRim = warmRim
     }
 
     addMountains()
@@ -140,9 +149,9 @@ export class ScrollWorld
         // Faceted mountain silhouettes create distance layers behind the
         // jungle/city horizon, fading naturally through the shared scene fog.
         const materials = [
-            this.material('#524b67', { roughness: 1 }),
-            this.material('#716078', { roughness: 1 }),
-            this.material('#957186', { roughness: 1 })
+            this.material('#5d6b7d', { roughness: 1 }),
+            this.material('#74828f', { roughness: 1 }),
+            this.material('#8b97a0', { roughness: 1 })
         ]
         const peaks = [
             [-192, 62, 22, 37, 30], [-175, 12, 28, 52, 35],
@@ -257,9 +266,26 @@ export class ScrollWorld
 
     addRoad()
     {
-        const asphalt = this.material('#574750', { roughness: 0.96, side: THREE.DoubleSide })
+        // Asphalt with grain, worn tyre tracks and repair patches, all
+        // procedural (no textures to download), and painted markings as thin
+        // meshes rather than 1px lines so they hold up at every distance.
+        const across = attribute('aAcross', 'float')
+        const grain = mx_noise_float(positionWorld.xz.mul(3.1)).mul(0.5).add(0.5)
+        const fine = mx_noise_float(positionWorld.xz.mul(11.0)).mul(0.5).add(0.5)
+        const patches = mx_noise_float(positionWorld.xz.mul(0.07)).smoothstep(0.25, 0.55)
+        const lane = abs(across).sub(0.5).abs()
+        const tyreTracks = lane.smoothstep(0.08, 0.2).oneMinus().mul(0.5).add(abs(across).smoothstep(0.86, 0.98).mul(0.35))
+        const asphalt = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
+        const asphaltBase = tslColor('#4d4b4e')
+        asphalt.colorNode = asphaltBase
+            .mul(grain.mul(0.16).add(fine.mul(0.08)).add(0.84))
+            .mul(patches.mul(-0.1).add(1))
+            .mul(tyreTracks.mul(-0.16).add(1))
+        asphalt.roughnessNode = float(0.94).sub(tyreTracks.mul(0.14)).sub(fine.mul(0.05))
+
         const samples = this.roadCurve.getPoints(420)
         const positions = []
+        const acrossValues = []
         const indices = []
         const halfWidth = 4.5
 
@@ -273,6 +299,7 @@ export class ScrollWorld
                 point.x + side.x * halfWidth, point.y, point.z + side.z * halfWidth,
                 point.x - side.x * halfWidth, point.y, point.z - side.z * halfWidth
             )
+            acrossValues.push(1, -1)
 
             if(i < samples.length - 1)
             {
@@ -283,38 +310,57 @@ export class ScrollWorld
 
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+        geometry.setAttribute('aAcross', new THREE.Float32BufferAttribute(acrossValues, 1))
         geometry.setIndex(indices)
         geometry.computeVertexNormals()
 
         const road = new THREE.Mesh(geometry, asphalt)
+        road.name = 'Road'
+        road.userData.groundLayer = true
         road.receiveShadow = true
         road.renderOrder = 1
         this.group.add(road)
 
-        const edgeMaterial = new THREE.LineBasicMaterial({ color: '#f1c9a6', transparent: true, opacity: 0.9 })
-        const laneMaterial = new THREE.LineBasicMaterial({ color: '#f7e5c9', transparent: true, opacity: 0.95 })
-        for(const sideSign of [-1, 1])
+        // Markings: continuous edge lines and a dashed centre line, as ribbons
+        // a few millimetres above the asphalt
+        const paint = new THREE.MeshStandardNodeMaterial({ color: '#efe6d6', roughness: 0.62, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+        const markingPositions = []
+        const markingIndices = []
+        const ribbon = (offset, width, from, to) =>
         {
-            const edgePoints = []
-            for(let i = 0; i < samples.length; i += 2)
+            const base = markingPositions.length / 3
+            const steps = Math.max(1, Math.ceil((to - from) / 0.8))
+            for(let i = 0; i <= steps; i++)
             {
-                const tangent = this.roadCurve.getTangent(i / (samples.length - 1)).setY(0).normalize()
+                const u = THREE.MathUtils.clamp((from + (to - from) * i / steps) / this.roadLength, 0, 1)
+                const point = this.roadCurve.getPointAt(u)
+                const tangent = this.roadCurve.getTangentAt(u).setY(0).normalize()
                 const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize()
-                edgePoints.push(samples[i].clone().addScaledVector(side, sideSign * 4.16).setY(0.16))
+                const y = point.y + 0.014
+                markingPositions.push(
+                    point.x + side.x * (offset + width / 2), y, point.z + side.z * (offset + width / 2),
+                    point.x + side.x * (offset - width / 2), y, point.z + side.z * (offset - width / 2)
+                )
+                if(i < steps)
+                {
+                    const a = base + i * 2
+                    markingIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+                }
             }
-            this.group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(edgePoints), edgeMaterial))
         }
-
-        const laneSegments = []
-        for(let i = 0; i < samples.length - 6; i += 13)
-        {
-            laneSegments.push(samples[i].clone().setY(0.17))
-            laneSegments.push(samples[i + 5].clone().setY(0.17))
-        }
-        this.group.add(new THREE.LineSegments(
-            new THREE.BufferGeometry().setFromPoints(laneSegments),
-            laneMaterial
-        ))
+        // Edge lines here; the dashed centre line and cat's eyes are laid by RoadProps
+        for(const sideSign of [-1, 1])
+            ribbon(sideSign * 4.05, 0.16, 0, this.roadLength)
+        const markingGeometry = new THREE.BufferGeometry()
+        markingGeometry.setAttribute('position', new THREE.Float32BufferAttribute(markingPositions, 3))
+        markingGeometry.setIndex(markingIndices)
+        markingGeometry.computeVertexNormals()
+        const markings = new THREE.Mesh(markingGeometry, paint)
+        markings.name = 'RoadMarkings'
+        markings.receiveShadow = true
+        markings.renderOrder = 2
+        markings.userData.groundLayer = true
+        this.group.add(markings)
 
         const curbMaterial = this.material('#d8b9a6', { roughness: 0.68 })
         for(const sideSign of [-1, 1])
@@ -409,14 +455,37 @@ export class ScrollWorld
     {
         this.riverMaterial = this.material('#368f9a', {
             roughness: 0.22,
-            metalness: 0.16,
+            metalness: 0.02,
             transparent: true,
-            opacity: 0.84,
+            opacity: 0.86,
             side: THREE.DoubleSide,
             depthWrite: false
         })
 
+        // Moving water, procedurally: deeper colour mid-stream, a shallow
+        // turquoise and a line of foam at the banks, ripples that drift with
+        // the current and glint (lower roughness) where they crest. The sky's
+        // environment map supplies the reflection on capable tiers.
+        const time = this.game.ticker.elapsedUniform
+        const riverUv = tslUv()
+        const flow = vec2(riverUv.x.mul(48).sub(time.mul(1.1)), riverUv.y.mul(16))
+        const swell = mx_noise_float(vec3(flow.mul(0.32), time.mul(0.12)))
+        const chop = mx_noise_float(vec3(flow.mul(1.35).add(11), time.mul(0.35)))
+        const ripple = swell.mul(0.6).add(chop.mul(0.4)).mul(0.5).add(0.5)
+        const edge = tslMin(riverUv.y, riverUv.y.oneMinus())
+        const depth = edge.smoothstep(0.02, 0.42)
+        const foam = edge.smoothstep(0.075, 0.0).mul(chop.mul(0.35).add(0.65))
+        const streaks = tslSin(riverUv.x.mul(140).sub(time.mul(3.2)).add(swell.mul(7))).smoothstep(0.92, 1).mul(depth).mul(0.12)
+        const water = tslMix(tslColor('#4fb4ae'), tslColor('#1d6676'), depth)
+            .mul(ripple.mul(0.22).add(0.86))
+            .add(streaks)
+        this.riverMaterial.colorNode = tslMix(water, tslColor('#f4fbf7'), foam.clamp(0, 1))
+        this.riverMaterial.roughnessNode = float(0.16).sub(ripple.mul(0.1)).add(foam.mul(0.6))
+
         const river = new THREE.Mesh(new THREE.PlaneGeometry(48, 16), this.riverMaterial)
+        // Lay the plane flat first, then turn it about the vertical. With the
+        // default XYZ order these two angles tilted the river ~49° into the sky.
+        river.rotation.order = 'YXZ'
         river.rotation.x = -Math.PI / 2
         river.rotation.y = -0.86
         river.position.set(15, 0.018, -34)
@@ -424,10 +493,12 @@ export class ScrollWorld
         this.group.add(river)
 
         const bankMaterial = this.material('#789477', { roughness: 1 })
+        // Banks run along the river's length, one either side of its width
+        const across = new THREE.Vector3(Math.sin(0.86), 0, -Math.cos(0.86))
         for(const sideSign of [-1, 1])
         {
             const bank = new THREE.Mesh(new THREE.BoxGeometry(47, 0.55, 1.5), bankMaterial)
-            bank.position.set(15 + sideSign * 2, 0.03, -34 + sideSign * 8.9)
+            bank.position.set(15, 0.03, -34).addScaledVector(across, sideSign * 8.7)
             bank.rotation.y = -0.86
             bank.receiveShadow = true
             this.group.add(bank)
@@ -450,30 +521,30 @@ export class ScrollWorld
         cliff.receiveShadow = true
         waterfall.add(cliff)
 
-        const waterfallFace = new THREE.Mesh(
-            new THREE.PlaneGeometry(10.8, 7.8),
-            new THREE.MeshBasicMaterial({
-                color: '#78d5d2',
-                transparent: true,
-                opacity: 0.14,
-                side: THREE.DoubleSide,
-                depthWrite: false
-            })
-        )
+        // Falling water: streaks that pour downwards at different speeds,
+        // brightest at the lip and breaking into white near the plunge pool
+        const fallTime = this.game.ticker.elapsedUniform
+        const fallUv = tslUv()
+        const fallStreak = mx_noise_float(vec3(fallUv.x.mul(9), fallUv.y.mul(2.2).add(fallTime.mul(1.9)), fallTime.mul(0.2))).mul(0.5).add(0.5)
+        const fallSides = fallUv.x.smoothstep(0, 0.14).mul(fallUv.x.oneMinus().smoothstep(0, 0.14))
+        const fallMaterial = (opacity) =>
+        {
+            const material = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false })
+            material.colorNode = tslMix(tslColor('#9fdcd8'), tslColor('#ffffff'), fallStreak.mul(0.7).add(fallUv.y.oneMinus().smoothstep(0.75, 1).mul(0.4)).clamp(0, 1))
+            material.opacityNode = fallStreak.smoothstep(0.25, 0.85).mul(fallSides).mul(opacity)
+            return material
+        }
+
+        const waterfallFace = new THREE.Mesh(new THREE.PlaneGeometry(10.8, 7.8), fallMaterial(0.32))
         waterfallFace.position.set(0, 4.2, -1.43)
         waterfall.add(waterfallFace)
 
+        const streamMaterial = fallMaterial(0.75)
         for(let i = 0; i < 9; i++)
         {
             const stream = new THREE.Mesh(
                 new THREE.PlaneGeometry(0.55 + (i % 3) * 0.18, 6.5 + (i % 4) * 0.36),
-                new THREE.MeshBasicMaterial({
-                    color: i % 2 ? '#9fe8e1' : '#dcfff1',
-                    transparent: true,
-                    opacity: 0.44,
-                    side: THREE.DoubleSide,
-                    depthWrite: false
-                })
+                streamMaterial
             )
             stream.position.set(-5.1 + i * 1.28, 3.5 + (i % 3) * 0.1, -1.48)
             waterfall.add(stream)
@@ -676,6 +747,8 @@ export class ScrollWorld
                 }
             }
 
+            // Trim, ledges and storefronts are static: one draw call per material
+            mergeStatic(assembly)
             this.group.add(assembly)
         })
 
@@ -880,6 +953,7 @@ export class ScrollWorld
                     car.add(hub)
                 }
             }
+            mergeStatic(car)
             this.group.add(car)
         }
         ;[
@@ -902,6 +976,7 @@ export class ScrollWorld
                 addBox(bench, new THREE.BoxGeometry(0.1, 0.55, 0.72), steel, x, 0.31, 0)
                 addBox(bench, new THREE.BoxGeometry(0.14, 0.11, 0.85), steel, x, 0.53, 0)
             }
+            mergeStatic(bench)
             this.group.add(bench)
         }
         addBench(0.775, 1)
@@ -1353,6 +1428,7 @@ export class ScrollWorld
                 node.receiveShadow = true
             }
         })
+        mergeStatic(campus)
         this.group.add(campus)
     }
 
@@ -1447,6 +1523,7 @@ export class ScrollWorld
                 node.receiveShadow = true
             }
         })
+        mergeStatic(terminal)
         this.group.add(terminal)
         this.addParkedAircraft(end)
     }
@@ -1679,58 +1756,101 @@ export class ScrollWorld
 
     addAmbientParticles()
     {
-        // Tiny firefly-like particles form a shallow volumetric atmosphere.
-        // World positions stay anchored to the road while each mote floats.
-        const count = 300
-        const positions = new Float32Array(count * 3)
-        const colors = new Float32Array(count * 3)
-        this.moteBaseY = new Float32Array(count)
-        this.motePhase = new Float32Array(count)
+        // Firefly-like motes form a shallow volumetric atmosphere. World
+        // positions stay anchored to the road; the float and the flicker run
+        // in the vertex/fragment shader, so the CPU does no per-mote work.
+        const budget = this.game.quality.particles ?? 1
+        const count = Math.max(60, Math.round(300 * budget))
+        const time = this.game.ticker.elapsedUniform
 
         const fract = value => value - Math.floor(value)
         const seeded = index => fract(Math.sin(index * 127.1 + 311.7) * 43758.5453)
+
+        this.motes = createParticles(count, {
+            size: 0.105,
+            opacity: 0.62,
+            itemSize: 4,
+            positionNode: base => base.xyz.add(vec3(0, tslSin(time.mul(0.8).add(base.w)).mul(0.24), 0)),
+            alphaNode: base => tslSin(time.mul(1.7).add(base.w.mul(3))).mul(0.5).add(0.5).mul(0.55).add(0.45)
+        })
+        const positions = this.motes.particles.position.array
+        const colors = this.motes.particles.color.array
+        const tint = new THREE.Color()
 
         for(let index = 0; index < count; index++)
         {
             const t = 0.01 + seeded(index + 11) * 0.98
             const frame = this.routeFrame(t)
             const sideOffset = (seeded(index + 97) * 2 - 1) * (7 + seeded(index + 251) * 16)
-            const height = 0.6 + seeded(index + 401) * 10.5
             const position = frame.position.clone().addScaledVector(frame.side, sideOffset)
-            const offset = index * 3
 
-            positions[offset] = position.x
-            positions[offset + 1] = height
-            positions[offset + 2] = position.z
-            this.moteBaseY[index] = height
-            this.motePhase[index] = seeded(index + 997) * Math.PI * 2
+            positions[index * 4] = position.x
+            positions[index * 4 + 1] = 0.6 + seeded(index + 401) * 10.5
+            positions[index * 4 + 2] = position.z
+            positions[index * 4 + 3] = seeded(index + 997) * Math.PI * 2
 
-            const tint = index % 4 === 0 ? new THREE.Color('#8de8d5') : new THREE.Color('#ffe0ae')
-            colors[offset] = tint.r
-            colors[offset + 1] = tint.g
-            colors[offset + 2] = tint.b
+            tint.set(index % 4 === 0 ? '#8de8d5' : '#ffe0ae')
+            colors[index * 3] = tint.r
+            colors[index * 3 + 1] = tint.g
+            colors[index * 3 + 2] = tint.b
         }
-
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-        geometry.attributes.position.setUsage(THREE.DynamicDrawUsage)
-
-        const material = new THREE.PointsMaterial({
-            size: 0.105,
-            sizeAttenuation: true,
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.62,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-        })
-
-        this.moteGeometry = geometry
-        this.motes = new THREE.Points(geometry, material)
-        this.motes.frustumCulled = false
-        this.motes.renderOrder = 4
+        this.motes.particles.position.setUsage(THREE.StaticDrawUsage)
+        this.moteCount = count
         this.group.add(this.motes)
+
+        this.addFallingLeaves(budget, time, seeded)
+    }
+
+    addFallingLeaves(budget, time, seeded)
+    {
+        // Leaves drifting down through the forest stretch. Each leaf falls on
+        // its own loop with a sideways flutter; all of it is shader work.
+        const count = Math.max(24, Math.round(150 * budget))
+        const fall = base => time.mul(0.075).add(base.w.mul(0.159)).fract()
+        this.leaves = createParticles(count, {
+            size: 0.13,
+            opacity: 0.9,
+            additive: false,
+            itemSize: 4,
+            positionNode: base =>
+            {
+                const f = fall(base)
+                const flutter = tslSin(time.mul(1.3).add(base.w.mul(5)))
+                return vec3(
+                    base.x.add(flutter.mul(0.55)).add(f.mul(1.6)),
+                    base.y.mul(float(1).sub(f)).add(0.08),
+                    base.z.add(tslSin(time.mul(0.9).add(base.w.mul(3))).mul(0.4))
+                )
+            },
+            alphaNode: base =>
+            {
+                const f = fall(base)
+                return f.smoothstep(0, 0.06).mul(float(1).sub(f.smoothstep(0.88, 1)))
+            }
+        })
+        const positions = this.leaves.particles.position.array
+        const colors = this.leaves.particles.color.array
+        const palette = ['#c8a646', '#9bb24c', '#d4823f', '#7f9d3e'].map(value => new THREE.Color(value))
+
+        for(let index = 0; index < count; index++)
+        {
+            const t = 0.02 + seeded(index + 1301) * 0.43
+            const frame = this.routeFrame(t)
+            const side = seeded(index + 1307) > 0.5 ? 1 : -1
+            const position = frame.position.clone().addScaledVector(frame.side, side * (3 + seeded(index + 1319) * 13))
+            positions[index * 4] = position.x
+            positions[index * 4 + 1] = 4.5 + seeded(index + 1327) * 4.5
+            positions[index * 4 + 2] = position.z
+            positions[index * 4 + 3] = seeded(index + 1361) * Math.PI * 2
+
+            const colour = palette[index % palette.length]
+            colors[index * 3] = colour.r
+            colors[index * 3 + 1] = colour.g
+            colors[index * 3 + 2] = colour.b
+        }
+        this.leaves.particles.position.setUsage(THREE.StaticDrawUsage)
+        this.leafCount = count
+        this.group.add(this.leaves)
     }
 
     animateEffects()
@@ -1739,6 +1859,7 @@ export class ScrollWorld
         const tour = this.game.view?.scrollTour
         const progress = tour?.progress ?? 0
         const count = this.energyCount ?? 0
+        const cameraPosition = this.game.view.camera.position
 
         if(this.energyInstances && count)
         {
@@ -1753,20 +1874,22 @@ export class ScrollWorld
                 this.energyDummy.position.copy(frame.position)
                     .addScaledVector(frame.side, lane * 4.15)
                 this.energyDummy.position.y = 0.24 + (index % 3) * 0.035
-                this.energyDummy.scale.setScalar(pulse)
+                // Orbs passing right by the lens would read as smudges: shrink them away up close
+                const nearCamera = THREE.MathUtils.smoothstep(this.energyDummy.position.distanceTo(cameraPosition), 4, 10)
+                this.energyDummy.scale.setScalar(pulse * nearCamera)
                 this.energyDummy.updateMatrix()
                 this.energyInstances.setMatrixAt(index, this.energyDummy.matrix)
             }
             this.energyInstances.instanceMatrix.needsUpdate = true
         }
 
-        if(this.moteGeometry)
+        if(this.motes)
         {
-            const positions = this.moteGeometry.attributes.position
-            for(let index = 0; index < this.moteBaseY.length; index++)
-                positions.array[index * 3 + 1] = this.moteBaseY[index] + Math.sin(time * 0.8 + this.motePhase[index]) * 0.24
-            positions.needsUpdate = true
+            // Motes glow a little more as the light turns golden
+            this.motes.material.opacity = 0.5 + 0.32 * smoothstep(0.55, 0.95, progress)
         }
+        if(this.leaves)
+            this.leaves.visible = progress < 0.52
 
         for(const gate of this.riftGates)
         {
@@ -1785,11 +1908,12 @@ export class ScrollWorld
         }
     }
 
-    createStoryTexture(item, index, count)
+    createStoryTexture(stop, index, count)
     {
-        const compact = window.innerWidth < 760
-        const W = compact ? 1000 : 1792
-        const H = compact ? 1600 : 1012
+        // A glanceable roadside board: chapter, a large title, one supporting
+        // line and a few tags. The full detail opens in the reading panel.
+        const W = 2048
+        const H = Math.round(W * BOARD_SIZE.height / BOARD_SIZE.width)
         const canvas = document.createElement('canvas')
         canvas.width = W
         canvas.height = H
@@ -1797,14 +1921,22 @@ export class ScrollWorld
         if(!ctx)
             return null
 
-        const accent = item.accent ?? '#c27b5b'
-        const margin = compact ? 56 : 80
-        const headerH = compact ? 118 : 108
-        const footerH = compact ? 120 : 96
-        const textWidth = W - margin * 2
-        const family = 'Arial, "Helvetica Neue", sans-serif'
+        const board = stop.board
+        const accent = stop.accent ?? '#c27b5b'
+        const margin = 120
+        const family = '"Helvetica Neue", Arial, sans-serif'
         const font = (weight, size) => weight + ' ' + size + 'px ' + family
-
+        const fit = (text, weight, size, min, width) =>
+        {
+            let value = size
+            ctx.font = font(weight, value)
+            while(ctx.measureText(text).width > width && value > min)
+            {
+                value -= 2
+                ctx.font = font(weight, value)
+            }
+            return value
+        }
         const wrap = (text, width) =>
         {
             const rows = []
@@ -1825,389 +1957,203 @@ export class ScrollWorld
             return rows
         }
 
-        // Paper wash with a quiet dot grid.
+        // Warm paper with a faint diagonal sheen
         const wash = ctx.createLinearGradient(0, 0, W, H)
-        wash.addColorStop(0, '#fffaf0')
-        wash.addColorStop(1, '#eadcc3')
+        wash.addColorStop(0, '#fffaf1')
+        wash.addColorStop(0.55, '#f8efdf')
+        wash.addColorStop(1, '#efe0c8')
         ctx.fillStyle = wash
         ctx.fillRect(0, 0, W, H)
-        ctx.fillStyle = 'rgba(49, 79, 79, 0.035)'
-        for(let x = 24; x < W; x += 34)
-            for(let y = headerH; y < H - footerH; y += 34)
-                ctx.fillRect(x, y, 1.5, 1.5)
 
-        // Header band: brand left, section label right.
-        ctx.fillStyle = '#24484b'
-        ctx.fillRect(0, 0, W, headerH)
+        // Accent column and kicker
         ctx.fillStyle = accent
-        ctx.fillRect(0, headerH - 6, W, 6)
-        ctx.textBaseline = 'middle'
-        ctx.textAlign = 'left'
-        ctx.fillStyle = '#fff4e0'
-        ctx.font = font(700, compact ? 28 : 30)
-        ctx.fillText('T.  /  TANUSH CHAWLA', margin, (headerH - 6) / 2)
-        if(!compact)
-        {
-            ctx.textAlign = 'right'
-            ctx.fillStyle = '#f2d2b0'
-            ctx.font = font(600, 22)
-            ctx.fillText(item.kicker.toUpperCase(), W - margin, (headerH - 6) / 2, 980)
-        }
-        ctx.textAlign = 'left'
+        ctx.fillRect(0, 0, 26, H)
+        const top = 150
         ctx.textBaseline = 'alphabetic'
+        ctx.fillStyle = accent
+        ctx.beginPath()
+        ctx.arc(margin + 14, top - 22, 14, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = '#4a5f5c'
+        ctx.font = font(800, 46)
+        ctx.fillText(board.kicker, margin + 46, top, W - margin * 2 - 360)
+        ctx.textAlign = 'right'
+        ctx.fillStyle = '#8b7464'
+        ctx.font = font(700, 40)
+        ctx.fillText('T. / TANUSH CHAWLA', W - margin, top)
+        ctx.textAlign = 'left'
 
-        let y = headerH + (compact ? 56 : 30)
-        if(compact)
+        // Title: as large as the width allows, two lines at most
+        const width = W - margin * 2
+        let titleSize = fit(board.title, 900, 210, 120, width)
+        let titleRows = [board.title]
+        if(ctx.measureText(board.title).width > width)
         {
-            ctx.fillStyle = '#846c5e'
-            ctx.font = font(700, 24)
-            const kickerRows = wrap(item.kicker.toUpperCase(), textWidth).slice(0, 2)
-            for(const row of kickerRows)
-            {
-                ctx.fillText(row, margin, y)
-                y += 34
-            }
-            y += 18
+            titleSize = 150
+            ctx.font = font(900, titleSize)
+            titleRows = wrap(board.title, width).slice(0, 2)
         }
-
-        // Title: shrink first, then fall back to two rows.
-        let titleSize = compact ? 68 : 92
-        const minTitle = compact ? 40 : 60
-        ctx.font = font(800, titleSize)
-        while(ctx.measureText(item.title).width > textWidth && titleSize > minTitle)
-        {
-            titleSize -= 2
-            ctx.font = font(800, titleSize)
-        }
-        const titleRows = ctx.measureText(item.title).width > textWidth
-            ? wrap(item.title, textWidth).slice(0, 2)
-            : [item.title]
-        ctx.fillStyle = '#18383d'
-        y += titleSize * 0.9
+        ctx.fillStyle = '#10272a'
+        ctx.font = font(900, titleSize)
+        let y = top + 70 + titleSize * 0.92
         for(const row of titleRows)
         {
-            ctx.fillText(row, margin, y)
-            y += titleSize * 1.08
+            ctx.fillText(row, margin - 6, y)
+            y += titleSize * 1.02
         }
-        y -= titleSize * 0.52
+        y -= titleSize * 0.55
         ctx.fillStyle = accent
-        ctx.fillRect(margin, y, compact ? 120 : 150, 9)
-        y += compact ? 56 : 62
+        ctx.fillRect(margin, y, 190, 14)
+        y += 96
 
-        // Body: bulleted rows with optional "Label:" lead-ins, fitted to the
-        // space between the title block and the footer.
-        const lines = item.lines.slice(0, 8)
-        const bodyBottom = H - footerH - (compact ? 28 : 26)
-        const bodyHeight = bodyBottom - y
-        const bullet = compact ? 34 : 38
-        const parsed = lines.map(line =>
-        {
-            const match = /^([^:·|—]{2,22}):\s+(.*)$/.exec(String(line))
-            return match ? { label: match[1].toUpperCase(), text: match[2] } : { label: '', text: String(line) }
-        })
+        // Supporting line
+        const subtitleSize = fit(board.subtitle, 600, 72, 46, width)
+        ctx.fillStyle = '#2d4644'
+        ctx.font = font(600, subtitleSize)
+        ctx.fillText(board.subtitle, margin, y, width)
+        y += 70
 
-        let size = compact ? 40 : 36
-        let layout = null
-        for(; size >= (compact ? 24 : 20); size -= 1)
+        // Tags as chips
+        ctx.font = font(700, 44)
+        let x = margin
+        const chipY = Math.min(y + 30, H - 250)
+        for(const tag of board.tags)
         {
-            const step = size * 1.34
-            const gap = size * 0.55
-            ctx.font = font(500, size)
-            let total = 0
-            const rows = parsed.map(entry =>
-            {
-                let text = entry.text
-                let labelWidth = 0
-                if(entry.label)
-                {
-                    ctx.font = font(800, size * 0.74)
-                    labelWidth = ctx.measureText(entry.label).width + 16
-                    ctx.font = font(500, size)
-                }
-                const wrapped = wrap(entry.label ? text : text, textWidth - bullet - labelWidth)
-                total += wrapped.length * step + gap
-                return { entry, wrapped, labelWidth }
-            })
-            if(total - gap <= bodyHeight)
-            {
-                layout = { rows, step, gap }
+            const label = tag.toUpperCase()
+            const chipWidth = ctx.measureText(label).width + 64
+            if(x + chipWidth > W - margin)
                 break
-            }
-        }
-        if(!layout)
-        {
-            const step = size * 1.34
-            layout = {
-                rows: parsed.map(entry => ({ entry, wrapped: wrap(entry.text, textWidth - bullet), labelWidth: 0 })),
-                step,
-                gap: size * 0.4
-            }
-        }
-
-        let rowY = y + size * 0.82
-        for(const row of layout.rows)
-        {
-            ctx.fillStyle = accent
+            ctx.fillStyle = 'rgba(36, 72, 75, 0.09)'
+            ctx.strokeStyle = 'rgba(36, 72, 75, 0.28)'
+            ctx.lineWidth = 3
             ctx.beginPath()
-            ctx.arc(margin + 9, rowY - size * 0.32, size * 0.17, 0, Math.PI * 2)
+            ctx.roundRect(x, chipY, chipWidth, 86, 43)
             ctx.fill()
-            if(row.entry.label)
-            {
-                ctx.font = font(800, size * 0.74)
-                ctx.fillStyle = '#42676a'
-                ctx.fillText(row.entry.label, margin + bullet, rowY)
-            }
-            ctx.font = font(500, size)
-            ctx.fillStyle = '#34504f'
-            row.wrapped.forEach((text, rowIndex) =>
-            {
-                ctx.fillText(text, margin + bullet + (rowIndex === 0 ? row.labelWidth : row.labelWidth), rowY + rowIndex * layout.step)
-            })
-            rowY += row.wrapped.length * layout.step + layout.gap
+            ctx.stroke()
+            ctx.fillStyle = '#24484b'
+            ctx.fillText(label, x + 32, chipY + 59)
+            x += chipWidth + 22
         }
 
-        // Footer band: tagline left, counter + progress pips right.
-        ctx.fillStyle = '#24484b'
+        // Footer band
+        const footerH = 150
+        ctx.fillStyle = '#1d3d40'
         ctx.fillRect(0, H - footerH, W, footerH)
         ctx.fillStyle = accent
-        ctx.fillRect(0, H - footerH, W, 5)
+        ctx.fillRect(0, H - footerH, W, 8)
         ctx.textBaseline = 'middle'
         ctx.fillStyle = '#fff4e0'
-        ctx.font = font(700, compact ? 22 : 24)
-        const footerMid = H - footerH / 2 + 2
-        ctx.fillText(item.footer.toUpperCase(), margin, footerMid, compact ? textWidth - 150 : 1100)
+        ctx.font = font(800, 50)
+        ctx.fillText('STOP ' + String(index + 1).padStart(2, '0') + ' / ' + String(count).padStart(2, '0'), margin, H - footerH / 2 + 4)
         ctx.textAlign = 'right'
         ctx.fillStyle = '#f2d2b0'
-        ctx.font = font(800, compact ? 26 : 30)
-        ctx.fillText(String(index + 1).padStart(2, '0') + ' / ' + String(count).padStart(2, '0'), W - margin, footerMid - (compact ? 0 : 16))
-        if(!compact)
+        ctx.font = font(700, 40)
+        ctx.fillText('FULL DETAILS OPEN WHEN YOU STOP  →', W - margin, H - footerH / 2 + 4)
+        const pipW = 30
+        const pipGap = 12
+        for(let pip = 0; pip < count; pip++)
         {
-            const pipW = 22
-            const pipGap = 8
-            const pipsWidth = count * pipW + (count - 1) * pipGap
-            for(let pip = 0; pip < count; pip++)
-            {
-                ctx.fillStyle = pip === index ? accent : 'rgba(255, 244, 224, 0.28)'
-                ctx.fillRect(W - margin - pipsWidth + pip * (pipW + pipGap), footerMid + 16, pipW, 6)
-            }
+            ctx.fillStyle = pip === index ? accent : 'rgba(255, 244, 224, 0.25)'
+            ctx.fillRect(margin + 420 + pip * (pipW + pipGap), H - footerH / 2 - 2, pipW, 10)
         }
         ctx.textAlign = 'left'
-        ctx.textBaseline = 'alphabetic'
 
         const texture = new THREE.CanvasTexture(canvas)
         texture.colorSpace = THREE.SRGBColorSpace
-        texture.anisotropy = Math.min(8, this.game.rendering.renderer.capabilities?.getMaxAnisotropy?.() ?? 1)
+        texture.anisotropy = Math.min(16, this.game.rendering.renderer.capabilities?.getMaxAnisotropy?.() ?? 1)
+        texture.generateMipmaps = true
+        texture.minFilter = THREE.LinearMipmapLinearFilter
         texture.needsUpdate = true
         return texture
     }
 
     addStoryBoards()
     {
-        // Physical roadside signs bring compact chapter summaries into view.
-        const boards = [
-            {
-                t: 0.025, side: 1, kicker: '01 / THE BEGINNING',
-                title: portfolio.name.toUpperCase(),
-                lines: [
-                    'Role: AI/ML · Data Analytics · Backend Engineering',
-                    'Focus: Product engineering, analytics and applied machine learning',
-                    'Live work: GGN Home, a production real-estate platform',
-                    'Based in: ' + portfolio.location,
-                    'Journey: Scroll to ride through my work'
-                ],
-                footer: 'BUILD  /  ANALYSE  /  SHIP', accent: '#cc805e'
-            },
-            {
-                t: 0.13, side: -1, kicker: '02 / THE PERSON BEHIND THE BUILD',
-                title: 'AI. DATA. SYSTEMS.',
-                lines: [
-                    'Foundation: AI/ML and data analytics with strong statistical analysis and backend engineering.',
-                    'Analysis: Exploratory data analysis, feature engineering and end-to-end model development with Python and SQL.',
-                    'Backend: Production REST APIs and deployed data-driven applications.',
-                    'Certified: Microsoft Azure cloud and AI services.'
-                ],
-                footer: 'CURIOSITY → USEFUL SOFTWARE', accent: '#3a9a8a'
-            },
-            {
-                t: 0.275, side: 1, kicker: '03 / TOOLS OF THE TRADE',
-                title: 'THE TOOLKIT',
-                lines: [
-                    'Languages: Python · SQL · C++ · JavaScript',
-                    'AI / ML: Regression · Classification · Clustering · Scikit-learn · LangChain · RAG · LLMs',
-                    'Data: Pandas · NumPy · Matplotlib · Power BI · Excel · EDA · Feature Engineering',
-                    'Databases: MySQL · PostgreSQL · MongoDB',
-                    'Web: React.js · Node.js · Express.js · REST APIs',
-                    'Cloud: Git · Docker · Microsoft Azure · Jupyter Notebook'
-                ],
-                footer: 'PRACTICAL TOOLS, REAL SYSTEMS', accent: '#3a9a8a'
-            },
-            {
-                t: 0.405, side: -1, kicker: '04 / PROFESSIONAL EXPERIENCE · 01 OF 03',
-                title: 'BACKEND DEVELOPER',
-                lines: [
-                    'Company: Product-Based Company',
-                    'Dates: July 2026 – Present',
-                    'Services: Develop and maintain backend services and REST APIs powering a production-grade product platform.',
-                    'Teamwork: Collaborate with cross-functional teams to design scalable, maintainable server-side architecture.',
-                    'Impact: Work across databases and cloud infrastructure to improve application performance and reliability.'
-                ],
-                footer: 'PRODUCTION APIs  /  DATABASES  /  CLOUD', accent: '#cc805e'
-            },
-            {
-                t: 0.465, side: 1, kicker: '04 / PROFESSIONAL EXPERIENCE · 02 OF 03',
-                title: 'IT INTERN',
-                lines: [
-                    'Company: Konverge Technologies Pvt. Ltd.',
-                    'Dates: June 2025 – August 2025 · Gurugram, India',
-                    'Analysis: Analysed IT operations datasets to identify recurring incident patterns and service delivery trends.',
-                    'Data prep: Performed data cleaning, preprocessing, and exploratory data analysis using Python and Excel.',
-                    'ML: Applied machine learning techniques to automate ticket categorisation and priority prediction.'
-                ],
-                footer: 'DATA CLEANING  /  EDA  /  MACHINE LEARNING', accent: '#3a9a8a'
-            },
-            {
-                t: 0.535, side: -1, kicker: '04 / PROFESSIONAL EXPERIENCE · 03 OF 03',
-                title: 'SOFTWARE DEVELOPMENT INTERN',
-                lines: [
-                    'Company: Bluestock Fintech',
-                    'Dates: April 2025 – May 2025 · Remote',
-                    'Backend: Contributed to backend development for fintech applications using Node.js and REST APIs.',
-                    'Data: Designed and queried MongoDB collections supporting core financial application workflows.'
-                ],
-                footer: 'NODE.JS  /  REST APIs  /  MONGODB', accent: '#cc805e'
-            },
-            {
-                t: 0.70, side: 1, kicker: '05 / SELECTED BUILDS',
-                title: 'BUILT & SHIPPED',
-                lines: [
-                    'GGN Home: Live real estate platform with role-based dashboards and AI recommendations.',
-                    'NIDS: Network traffic classification for DoS, Probe, R2L and U2R attacks (NSL-KDD, Flask, Docker).',
-                    'RAG Agent: Document ingestion, embeddings and grounded answers with LangChain and vector databases.',
-                    'Stashr: Encrypted vault and project workspace (AES-256-GCM, TOTP).',
-                    'WeCode: Real-time collaborative coding (MERN, Socket.IO, WebRTC).',
-                    'DealRadar: Deal discovery with deduplication, price tracking and notifications.'
-                ],
-                footer: 'IDEAS THAT LEAVE THE NOTEBOOK', accent: '#3a9a8a'
-            },
-            {
-                t: 0.82, side: 1, kicker: '06 / THE LEARNING ROUTE',
-                title: 'THE FOUNDATION',
-                lines: [
-                    'B.Tech: Computer Science Engineering — Artificial Intelligence & Machine Learning',
-                    'University: VIT Bhopal University · CGPA 8.59 / 10',
-                    'Coursework: Applied ML, Neural Networks, Deep Learning, Reinforcement Learning, Data Mining, DBMS, Data Structures',
-                    'Class XII: CBSE · Blue Bells Model School, Gurugram · 90%',
-                    'Class X: CBSE · Our Lady of Fatima Convent School, Gurugram · 90%'
-                ],
-                footer: 'ML  /  DEEP LEARNING  /  DBMS  /  DATA STRUCTURES', accent: '#cc805e'
-            },
-            {
-                t: 0.89, side: -1, kicker: '07 / CERTIFIED LEARNING',
-                title: 'CLOUD. AI. PRACTICE.',
-                lines: [
-                    'AI-102: Azure AI Apps and Agents Developer Associate · September 2026',
-                    'AI-900: Azure AI Fundamentals · June 2026',
-                    'AZ-900: Azure Fundamentals · May 2026',
-                    'Google: IT Support Professional Certificate · Google / Coursera'
-                ],
-                footer: 'CLOUD FUNDAMENTALS  /  AI SERVICES', accent: '#3a9a8a'
-            },
-            {
-                t: 0.955, side: 1, kicker: '08 / PROGRESS YOU CAN POINT TO',
-                title: 'CONSISTENCY COMPOUNDS.',
-                lines: [
-                    '500+: DSA problems solved across LeetCode and HackerRank.',
-                    '04: Industry certifications, including three Microsoft Azure credentials.',
-                    '8.59: B.Tech CGPA, with 90% in both CBSE Class X and XII.',
-                    'LIVE: GGN Home independently designed, built and deployed as a live product.'
-                ],
-                footer: 'SMALL WINS, SHIPPED OFTEN', accent: '#cc805e'
-            },
-            {
-                t: 0.99, side: 1, kicker: '09 / THE NEXT DESTINATION',
-                title: 'LET’S BUILD WHAT’S NEXT.',
-                lines: [
-                    'Email: ' + portfolio.contact.email,
-                    'Phone: ' + portfolio.contact.phone,
-                    'Location: ' + portfolio.contact.location + ' · India',
-                    'LinkedIn: ' + portfolio.links.linkedin.replace('https://www.linkedin.com/in/', ''),
-                    'GitHub: ' + portfolio.handle
-                ],
-                footer: 'SAY HELLO  /  BUILD SOMETHING USEFUL', accent: '#3a9a8a'
-            }
-        ]
+        // Physical roadside boards, one per landmark, each yawed to face the
+        // camera that reads it (see Journey/geometry.js).
+        const { width, height } = BOARD_SIZE
+        this.storyBoardSize = { width, height }
+        this.storyBoardOffset = BOARD_OFFSET
+        const frameMaterial = this.material('#1d3d40', { roughness: 0.45, metalness: 0.55 })
+        const steel = this.material('#56605f', { roughness: 0.35, metalness: 0.85 })
+        const concrete = this.material('#b9ada2', { roughness: 0.95 })
+        const lampHousing = this.material('#2a2d33', { roughness: 0.4, metalness: 0.7 })
+        const lampGlow = new THREE.MeshBasicMaterial({ color: '#fff1d6', toneMapped: false })
+        const frameGeometry = new RoundedBoxGeometry(width + 0.34, height + 0.34, 0.24, 3, 0.08)
+        const faceGeometry = new THREE.PlaneGeometry(width, height)
+        const postHeight = BOARD_HEIGHT - height / 2 + 0.3
+        const postGeometry = new THREE.CylinderGeometry(0.09, 0.12, postHeight, 14)
+        const footingGeometry = new THREE.CylinderGeometry(0.32, 0.38, 0.22, 16)
+        const lampGeometry = new RoundedBoxGeometry(width * 0.86, 0.1, 0.16, 2, 0.04)
+        const lampStripGeometry = new THREE.PlaneGeometry(width * 0.84, 0.05)
+        const bracketGeometry = new THREE.BoxGeometry(0.06, 0.06, 0.5)
 
-        const compact = window.innerWidth < 760
-        const boardWidth = compact ? 2.3 : 8.2
-        const boardHeight = compact ? 3.58 : 4.7
-        this.storyBoardOffset = compact ? 6.35 : 8.25
-        this.storyBoardSize = { width: boardWidth, height: boardHeight }
-        const backingMaterial = this.material('#24484b', { roughness: 0.62, metalness: 0.24 })
-        const legMaterial = this.material('#4b5b59', { roughness: 0.55, metalness: 0.36 })
-        const panelGeometry = new THREE.BoxGeometry(boardWidth, boardHeight, 0.2)
-        const panelPlane = new THREE.PlaneGeometry(boardWidth - 0.17, boardHeight - 0.17)
-        const postGeometry = new THREE.CylinderGeometry(0.065, 0.09, 1.7, 8)
-
-        boards.forEach((item, index) =>
+        stops.forEach((stop, index) =>
         {
-            const frame = this.routeFrame(item.t)
+            const geometry = stopGeometry(this.roadCurve, this.roadLength, stop)
             const sign = new THREE.Group()
             sign.name = 'StoryBoard_' + String(index + 1).padStart(2, '0')
-            sign.position.copy(frame.position).addScaledVector(frame.side, item.side * this.storyBoardOffset)
-            sign.position.y = compact ? 2.68 : 3.28
-            sign.rotation.y = frame.yaw + (item.side > 0 ? Math.PI : 0)
+            sign.userData.board = true
+            sign.position.copy(geometry.boardCenter)
+            sign.rotation.y = geometry.boardYaw
 
-            const backing = new THREE.Mesh(panelGeometry, backingMaterial)
-            backing.castShadow = true
-            backing.receiveShadow = true
-            sign.add(backing)
+            const frame = new THREE.Mesh(frameGeometry, frameMaterial)
+            frame.position.z = -0.13
+            frame.castShadow = true
+            frame.receiveShadow = true
+            sign.add(frame)
 
-            const texture = this.createStoryTexture(item, index, boards.length)
-            if(texture)
-            {
-                const face = new THREE.Mesh(panelPlane, new THREE.MeshBasicMaterial({
-                    map: texture,
-                    color: '#ffffff',
-                    side: THREE.DoubleSide,
-                    toneMapped: false
-                }))
-                face.position.z = 0.112
-                face.renderOrder = 5
-                sign.add(face)
-            }
+            const texture = this.createStoryTexture(stop, index, stops.length)
+            const face = new THREE.Mesh(faceGeometry, new THREE.MeshBasicMaterial({
+                map: texture,
+                color: '#ffffff',
+                toneMapped: false
+            }))
+            face.name = 'StoryBoardFace'
+            face.position.z = 0.002
+            face.renderOrder = 5
+            sign.add(face)
 
-            const edge = new THREE.LineSegments(
-                new THREE.EdgesGeometry(new THREE.BoxGeometry(boardWidth + 0.07, boardHeight + 0.07, 0.24)),
-                new THREE.LineBasicMaterial({
-                    color: item.accent ?? '#d8b28b',
-                    transparent: true,
-                    opacity: 0.74
-                })
+            // Accent rim that glows gently when the board is in focus
+            const edge = new THREE.Mesh(
+                new THREE.PlaneGeometry(width + 0.2, height + 0.2),
+                new THREE.MeshBasicMaterial({ color: stop.accent, transparent: true, opacity: 0.7, toneMapped: false })
             )
-            edge.position.z = 0.13
+            edge.position.z = -0.004
             sign.add(edge)
 
-            const postX = boardWidth * 0.36
-            for(const x of [-postX, postX])
+            // Two steel posts on concrete footings
+            for(const x of [-width * 0.34, width * 0.34])
             {
-                const post = new THREE.Mesh(postGeometry, legMaterial)
-                post.position.set(x, -(boardHeight / 2 + 0.1), 0)
+                const post = new THREE.Mesh(postGeometry, steel)
+                post.position.set(x, -height / 2 - postHeight / 2 + 0.3, -0.16)
                 post.castShadow = true
                 sign.add(post)
+                const footing = new THREE.Mesh(footingGeometry, concrete)
+                footing.position.set(x, -BOARD_HEIGHT + 0.11, -0.16)
+                footing.receiveShadow = true
+                sign.add(footing)
             }
 
-            const capX = boardWidth * 0.44
-            for(const x of [-capX, capX])
+            // Overhead lamp bar lighting the face, held by two brackets off the frame
+            const lamp = new THREE.Mesh(lampGeometry, lampHousing)
+            lamp.position.set(0, height / 2 + 0.3, 0.34)
+            lamp.castShadow = true
+            sign.add(lamp)
+            for(const x of [-width * 0.3, width * 0.3])
             {
-                const cap = new THREE.Mesh(
-                    new THREE.SphereGeometry(0.09, 8, 6),
-                    new THREE.MeshBasicMaterial({ color: item.accent ?? '#f2b879' })
-                )
-                cap.position.set(x, boardHeight / 2 - 0.08, 0.02)
-                sign.add(cap)
+                const bracket = new THREE.Mesh(bracketGeometry, lampHousing)
+                bracket.position.set(x, height / 2 + 0.24, 0.1)
+                bracket.rotation.x = -0.32
+                sign.add(bracket)
             }
+            const strip = new THREE.Mesh(lampStripGeometry, lampGlow)
+            strip.rotation.x = Math.PI / 2 + 0.5
+            strip.position.set(0, height / 2 + 0.245, 0.36)
+            sign.add(strip)
 
-            this.storyBoards.push({ group: sign, edge, texture, basePulse: index * 0.64, item })
+            const item = { ...stop, t: stop.t, boardT: geometry.boardT, side: stop.side, lines: [stop.board.subtitle, ...stop.board.tags] }
+            this.storyBoards.push({ group: sign, edge, face, texture, basePulse: index * 0.64, item, geometry })
             this.storyBoardData.push(item)
             this.group.add(sign)
         })
@@ -2301,7 +2247,7 @@ export class ScrollWorld
 
         for(const board of this.storyBoards)
         {
-            board.edge.material.opacity = 0.58 + 0.18 * (0.5 + 0.5 * Math.sin((reducedMotion ? 0 : time) * 1.3 + board.basePulse))
+            board.edge.material.opacity = 0.6 + 0.12 * (0.5 + 0.5 * Math.sin((reducedMotion ? 0 : time) * 1.1 + board.basePulse))
         }
 
         if(!this.paperNote || !tour)
@@ -2359,13 +2305,10 @@ export class ScrollWorld
     {
         const time = this.game.ticker.elapsed
 
-        if(this.riverMaterial)
-            this.riverMaterial.opacity = 0.82 + Math.sin(time * 0.8) * 0.025
-
+        // Surface motion lives in the shaders; only the streams' sway is animated here
         this.waterfallStreams.forEach((stream, index) =>
         {
-            stream.position.y = 3.5 + (index % 3) * 0.1 + Math.sin(time * 2.0 + index * 0.62) * 0.13
-            stream.material.opacity = 0.4 + Math.sin(time * 1.8 + index) * 0.055
+            stream.position.y = 3.5 + (index % 3) * 0.1 + Math.sin(time * 2.0 + index * 0.62) * 0.06
         })
     }
 }

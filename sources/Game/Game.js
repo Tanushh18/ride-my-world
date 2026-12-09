@@ -16,6 +16,9 @@ import { Fog } from './Fog.js'
 import { Lighting } from './Lighting.js'
 import { Materials } from './Materials.js'
 import { World } from './World/World.js'
+import { Atmosphere } from './Atmosphere.js'
+import { buildGroundMask } from './World/GroundMask.js'
+import { DetailCulling } from './World/DetailCulling.js'
 import { ProjectCard } from './Interface/ProjectCard.js'
 import palette from '../data/palette.js'
 
@@ -67,9 +70,9 @@ export class Game
 
         this.scene = new THREE.Scene()
 
-        // Only ever seen for a frame — the sky dome covers the view. `scene.fog`
-        // is deliberately left unset: the stylised materials apply their own,
-        // and three would otherwise apply it a second time.
+        // Only ever seen for a frame — the sky dome covers the view. Fog is a
+        // `scene.fogNode` set up by Fog.js (the stylised materials, which have
+        // a custom output, apply the same fog themselves).
         this.scene.background = new THREE.Color(palette.skyHorizon)
 
         // Core services
@@ -78,7 +81,7 @@ export class Game
 
         this.ticker = new Ticker()
         this.quality = new Quality()
-        this.viewport = new Viewport(this.domElement)
+        this.viewport = new Viewport(this.domElement, this.quality)
         this.inputs = new Inputs()
 
         this.rendering = new Rendering()
@@ -117,6 +120,15 @@ export class Game
 
         // After the world, because the zones it reacts to are registered there
         this.projectCard = new ProjectCard()
+
+        // Wild grass stays off the road, the pavements, the river and the apron
+        this.world.grass.setMask(buildGroundMask(this.world.scrollWorld))
+
+        // Time of day along the road; needs the sky, the world's lights and the renderer
+        this.atmosphere = new Atmosphere()
+
+        // Skip details too small or too deep in the haze to see (draw calls)
+        this.detailCulling = new DetailCulling(this.scene)
 
         this.rendering.setPostProcessing()
         this.setLoadingStage('ready', 'The road is yours', 'Almost there · your journey is ready.')

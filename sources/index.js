@@ -1,8 +1,13 @@
 import './style/index.css'
 import './style/tour.css'
 import './style/system.css'
+import './style/journey.css'
 import { Game } from './Game/Game.js'
 import { ScrollTour } from './Game/ScrollTour.js'
+import { ReadingPanel } from './Game/Journey/ReadingPanel.js'
+import { JourneyUI } from './Game/Journey/JourneyUI.js'
+import { Ambience } from './Game/Audio/Ambience.js'
+import { addText, element, link } from './Game/Journey/dom.js'
 import portfolio from './data/portfolio.js'
 
 const root = document.documentElement
@@ -63,39 +68,11 @@ paintLoader()
 const debugMode = window.location.hash.match(/debug/i)
 const game = new Game()
 
-if(debugMode)
+// Exposed for #debug and for automated browsers (the smoke tests drive it)
+if(debugMode || navigator.webdriver)
     window.game = game
 
 const THREEClamp = (value, min, max) => Math.min(max, Math.max(min, value))
-
-const element = (tag, className = '', text = '') =>
-{
-    const node = document.createElement(tag)
-    if(className)
-        node.className = className
-    if(text !== undefined && text !== null && text !== '')
-        node.textContent = text
-    return node
-}
-
-const link = (label, url, className = '') =>
-{
-    const node = element('a', className, label)
-    node.href = url
-    if(/^https?:/.test(url))
-    {
-        node.target = '_blank'
-        node.rel = 'noopener noreferrer'
-    }
-    return node
-}
-
-const addText = (parent, tag, className, value) =>
-{
-    const node = element(tag, className, value)
-    parent.append(node)
-    return node
-}
 
 const appendTags = (parent, tags, className = 'tile-tags') =>
 {
@@ -386,9 +363,28 @@ game.readyPromise.then(() =>
     // but hide them during the portfolio tour so the road and city read cleanly.
     if(!debugMode && game.world.playground?.group)
         game.world.playground.group.visible = false
+    // The original free-drive project plaza duplicates the journey's content
+    // and stands in the tour's sight-lines; it stays available in #debug.
+    if(game.world.projectsArea?.group)
+        game.world.projectsArea.group.visible = Boolean(debugMode && /freedrive/i.test(window.location.hash))
 
-    // ScrollTour synchronizes the scooter, camera and lighting with one road curve.
-    game.view.scrollTour = new ScrollTour(game)
+    // One journey view: the ride, the landmark boards, the reading panel and
+    // the dock. ScrollTour owns motion and camera; the panel and dock only
+    // listen to it and call its navigation methods.
+    const tour = new ScrollTour(game)
+    game.view.scrollTour = tour
+    const audio = new Ambience()
+    game.audio = audio
+    game.readingPanel = new ReadingPanel(tour)
+    game.journeyUI = new JourneyUI(tour, { quality: game.quality, audio })
+
+    tour.events.on('frame', () =>
+    {
+        audio.update(tour.progress, tour.motion.velocity)
+        if(!root.classList.contains('has-ridden') && tour.distance > 3)
+            root.classList.add('has-ridden')
+    })
+
     root.classList.add('is-tour-ready')
     root.classList.remove('is-loading')
 
@@ -400,6 +396,11 @@ game.readyPromise.then(() =>
             loader.setAttribute('aria-hidden', 'true')
             loader.classList.add('is-loader-finished')
         }
+        tour.startIntro()
+        // Sound is opt-in; a visitor who turned it on last time gets it back
+        // on this explicit gesture (browsers require one to start audio).
+        if(audio.wanted)
+            audio.setEnabled(true).then(on => game.journeyUI.renderSound(on))
     }
 
     // Real visitors get a Start gate (a calm moment before the ride begins).
@@ -407,7 +408,14 @@ game.readyPromise.then(() =>
     const skipGate = (navigator.webdriver && !/gate/i.test(window.location.hash)) || !loaderStart
     if(skipGate)
     {
-        dismissLoader()
+        root.classList.remove('is-awaiting-start')
+        if(loader)
+        {
+            loader.setAttribute('aria-hidden', 'true')
+            loader.classList.add('is-loader-finished')
+        }
+        // Tests and tools start at the first stop, already settled
+        tour.intro = 0
         return
     }
 

@@ -157,7 +157,7 @@ export class Traffic
             const frame = this.ctx.frame(t)
             vehicle.position.copy(position)
             vehicle.rotation.y = frame.yaw
-            const fade = Math.max(0.001, laneFade(s, length, this.fadeLength) * this.ctx.clearance(t, -1, tour))
+            const fade = Math.max(0.001, laneFade(s, length, this.fadeLength) * this.ctx.clearance(t, -1, tour, position))
             vehicle.scale.setScalar(fade)
 
             // Wheel spin, and detail only when close enough to read it
@@ -183,7 +183,7 @@ export class Traffic
 
         for(const parked of this.parked)
         {
-            const near = Math.abs(parked.t - progress) < 0.16 && this.ctx.clearance(parked.t, parked.side, tour) > 0.05
+            const near = Math.abs(parked.t - progress) < 0.16 && this.ctx.clearance(parked.t, parked.side, tour, parked.vehicle.position) > 0.05
             if(parked.vehicle.visible !== near)
                 parked.vehicle.visible = near
         }

@@ -3,44 +3,59 @@
 **Live site:** https://ride-my-world.vercel.app/  
 **Source:** https://github.com/Tanushh18/ride-my-world
 
-A personal portfolio by Tanush Chawla, built on Three.js/WebGPU with WebGL fallback. Browser scrolling is the throttle: a scooter and rider travel along a curved road while a chase camera, environment and story chapters follow the same route.
+A personal portfolio by Tanush Chawla, built on Three.js (WebGPU, with a WebGL2 fallback). It is one guided ride: the scooter moves only when you scroll, swipe or press a key, brakes into each of 11 roadside landmarks and waits there while you read.
 
-The experience moves from a lush forest road into a river and waterfall crossing, across a pastel city boulevard with tram tracks and storefronts, past learning/campus architecture, and toward an airport/runway sunset. Resume content is rendered as real HTML so it remains readable, selectable, responsive and accessible.
+The road runs from a morning forest, over a river and waterfall, down a city boulevard and past a campus to an airport at sunset. The light follows the ride through the day.
 
 ## Highlights
 
-- One shared Catmull–Rom road curve drives the road geometry, rider position, wheel rotation, camera, and shadow focus.
-- Cinematic camera staging: establishing shot, close scooter chase, waterfall reveal, city skyline reveal, and wider airport finale.
-- Original procedural 3D environment: instanced roadside trees, faceted mountains, river/waterfall, bridge, city buildings, storefronts, sidewalk strips, tram rails, crosswalks, campus landmark and airport.
-- Scroll-reactive additive light ribbons and instanced light nodes on the road, plus 300 floating firefly-like motes for atmospheric depth.
-- Cursor-reactive camera parallax, animated chapter reveals, a warm spotlight that follows the pointer, and an animated scene-progress treatment.
-- A personalized cinematic loader with real renderer/physics/world/ready stages, orbiting sun graphic, animated route lines and an animated status rail.
-- Warm frosted-glass portfolio panels replace the previous heavy dark cards. The 3D world remains visible through the cards while resume content keeps readable contrast.
-- Custom sunset fog for distant geometry, stylized low-poly architecture, soft sky fill, warm rim lighting and directional shadows.
-- Real HTML story chapters: About, Skills, Experience, Projects, Education, Certifications, Achievements and Contact.
-- Resume-backed content is centralized in `sources/data/portfolio.js`.
-- Responsive nav, progress indicator, reduced-motion camera, downloadable resume link and contact actions.
-- Existing Rapier vehicle and debug controls remain available for physics testing; they are not required to navigate the public portfolio.
-- CI checks unit tests, production build and browser-level scooter/scroll/data behavior.
+- **Guided ride.** A jerk-limited motion model accelerates like a vehicle and stops on each landmark without overshoot. A landmark holds against the tail of a scroll and lets go only to a new, deliberate gesture, or to Continue.
+- **Reading panel.** Boards carry short copy; a side panel (a bottom sheet on phones) carries the detail, with Back, Continue and Hide. A dock adds previous and next, pause, all stops, quality and sound. Deep links use `#stop=<id|number>`.
+- **Camera that keeps boards readable.** Each board is framed face-on beside the panel. Props in the line of sight are hidden, and solid buildings push the camera in rather than block the view. Every pose is ray-tested.
+- **Light and atmosphere.**
+  - Time of day follows the ride: sky, sun, fog, hemisphere and rim light, exposure, and a baked environment map.
+  - Neutral tone mapping and a vignette.
+  - Per-tier ambient occlusion (GTAO), restrained bloom and SMAA or FXAA.
+- **World.**
+  - Procedural asphalt with edge lines.
+  - A flowing river and waterfall.
+  - Grass kept off roads and water.
+  - Traffic, pedestrians, wildlife, an airport with runway lights.
+  - Firefly motes, falling leaves.
+  - Optional ambient sound (engine, wind, birds, water, city), off until you turn it on.
+- **Quality tiers.**
+  - Ultra, High, Balanced, Performance and Mobile, picked from the device and changeable in the dock.
+  - On Auto, a governor trims the effects when frame times rise.
+  - Small, distant details are culled, and static parts are merged to keep draw calls down on low-end devices.
+  - Reduced motion is respected.
+- **Real HTML content.** Resume content lives in `sources/data/portfolio.js` and renders as real, selectable HTML.
+- **Physics playground.** The original Rapier vehicle and debug tools remain behind `#debug`; they are not needed to use the portfolio.
+
+The audit, the changes and how they were verified are written up in [`docs/AUDIT.md`](docs/AUDIT.md).
 
 ## Professional information shown
 
-The content module includes Tanush Chawla's AI/ML, data analytics and backend engineering summary; Python, SQL, C++, JavaScript, ML/AI, analytics, database, web and cloud skills; three roles/internships; education; Microsoft Azure credentials; achievements; and six project showcases.
+Everything shown comes from the current resume:
+- The summary.
+- The skills.
+- Three roles: Backend Developer at CashKaro, IT Intern at Konverge Technologies and Software Development Intern at Bluestock Fintech.
+- Education.
+- Four certifications.
+- The projects GGN Home, the Network Intrusion Detection System and the RAG-Based Intelligence Research Agent.
 
-Resume-derived projects are GGN Home, Network Intrusion Detection System (NIDS), and the RAG-Based Intelligence Research Agent. Additional existing repositories in the profile include Stashr, WeCode and DealRadar. Employment details remain exactly as represented in the resume, including “Product-Based Company” where no company name is provided.
+Stashr, WeCode and DealRadar are additional public repositories from the profile.
 
 ## Edit content
 
 Update `sources/data/portfolio.js` to revise the personal summary, skill groups, experience timeline, project descriptions and links, education, credentials, achievements, or contact details. The visual scene and section renderer do not need to be rewritten when content changes.
 
-The procedural world and scroll camera are implemented in:
+Where things live:
 
-- `sources/Game/World/ScrollWorld.js`
-- `sources/Game/ScrollTour.js`
-- `sources/Game/World/VisualVehicle.js`
-- `sources/Game/Lighting.js`
-
-The page structure and responsive style live in `sources/index.html` and `sources/style/tour.css`.
+- `sources/Game/ScrollTour.js` holds the ride: input, holds and navigation.
+- `sources/Game/Journey/` holds the landmarks (`stops.js`), the camera director, board visibility, the reading panel and the dock.
+- `sources/Game/World/ScrollWorld.js` holds the procedural world. Its life systems (traffic, people, wildlife, effects) are in `World/Life/`.
+- `sources/Game/Atmosphere.js` and `utilities/timeOfDay.js` handle time of day. `Rendering.js` sets up post-processing and `Quality.js` the tiers.
+- `sources/index.html`, `sources/style/tour.css` and `sources/style/journey.css` hold the page and its styles.
 
 ## Development
 
@@ -61,7 +76,22 @@ npm run build
 npm run smoke:tour
 ```
 
-The browser smoke test assumes the Vite development server is already running at `http://127.0.0.1:5173` and Playwright Chromium is installed. It verifies renderer startup, the real resume sections, scooter travel, wheel rotation, camera movement and the contact details.
+The browser smoke test assumes the Vite development server is already running at `http://127.0.0.1:5173` and Playwright Chromium is installed (or `CHROMIUM_PATH` points at a Chromium binary).
+
+It rides from the welcome stop to the next landmark with the mouse wheel. It then checks:
+- the hold at the landmark;
+- Continue, Pause and Resume, the stops menu and the arrow keys;
+- that all 11 boards have a clear line of sight;
+- the contact details and a live quality change;
+- the phone bottom sheet;
+- that the page logs no errors.
+
+Useful URL options:
+- `#quality=ultra|high|balanced|performance|mobile` forces a tier.
+- `#stop=contact` (or a number) opens at a landmark.
+- `#forcewebgl` uses the WebGL2 backend.
+- `#bloom` forces bloom on.
+- `#debug` opens the developer tools and the physics playground.
 
 Production output is written to the root-level `dist/` directory.
 

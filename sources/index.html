@@ -43,7 +43,7 @@
             <button class="loader-start" type="button" data-loader-start hidden>
                 <span>START</span><i aria-hidden="true"></i>
             </button>
-            <p class="loader-hint" data-loader-hint hidden>Scroll, swipe or use the arrow keys to ride · press any key to skip a reading pause</p>
+            <p class="loader-hint" data-loader-hint hidden>Scroll, swipe or use the arrow keys to ride · the scooter stops at every landmark so you can read</p>
             <div class="loader-footer"><span>GURUGRAM, INDIA</span><span data-loader-percent>0%</span></div>
         </div>
         <div class="loader-corner loader-corner--top" aria-hidden="true">T / 01</div>
@@ -209,9 +209,26 @@
     <aside class="scroll-progress-label" aria-live="polite"><span class="js-progress-label">01 / 09</span><span>JOURNEY PROGRESS</span></aside>
     <aside class="ride-hud" aria-hidden="true">
         <span class="ride-hud-dot"></span>
-        <span class="ride-hud-copy"><strong>SCROLL TO RIDE</strong><small>CAMERA FOLLOWS THE SCOOTER</small></span>
-        <span class="ride-hud-arrow">↗</span>
+        <span class="ride-hud-copy"><strong>SCROLL OR SWIPE TO RIDE</strong><small>THE SCOOTER STOPS AT EVERY LANDMARK</small></span>
+        <span class="ride-hud-arrow">↓</span>
     </aside>
+
+    <!-- Full detail for the landmark the scooter is stopped at (built from portfolio.js) -->
+    <section class="reading-panel js-reading-panel" aria-labelledby="reading-title" aria-hidden="true">
+        <div class="reading-top">
+            <span class="reading-handle js-reading-handle" aria-hidden="true"></span>
+            <span class="reading-step js-reading-step"></span>
+            <button class="reading-toggle" type="button" data-reading="toggle" aria-expanded="true">Hide</button>
+        </div>
+        <div class="reading-body js-reading-body" tabindex="0" role="region" aria-label="Stop details"></div>
+        <div class="reading-actions">
+            <button class="reading-nav" type="button" data-reading="previous">← Back</button>
+            <button class="reading-nav reading-nav--next" type="button" data-reading="next">Continue →</button>
+        </div>
+    </section>
+
+    <p class="visually-hidden js-announcer" aria-live="polite" aria-atomic="true"></p>
+    <div class="cut-overlay" aria-hidden="true"></div>
 
     <script type="module" src="./index.js"></script>
 </body>

@@ -29,7 +29,7 @@ export class LifeContext
         // River plane: same transform as the mesh in ScrollWorld.addRiverAndWaterfall
         this.riverObject = new THREE.Object3D()
         this.riverObject.position.set(15, 0.018, -34)
-        this.riverObject.rotation.set(-Math.PI / 2, -0.86, 0)
+        this.riverObject.rotation.set(-Math.PI / 2, -0.86, 0, 'YXZ')
         this.riverObject.updateMatrix()
         this.riverInverse = this.riverObject.matrix.clone().invert()
         this.riverHalf = { x: 24, y: 8 }
@@ -61,14 +61,18 @@ export class LifeContext
      * board currently being read (same side, within a few metres along the road),
      * so people and vehicles never cover the text.
      */
-    clearance(t, side, tour)
+    clearance(t, side, tour, position = null)
     {
         const weight = tour?.storyFocusWeight ?? 0
-        const stop = tour?.storyFocusStop
-        if(stop == null || weight <= 0.001)
+        const index = tour?.focusIndex
+        if(index === null || index === undefined || weight <= 0.001)
             return 1
-        const board = (this.world.storyBoardData ?? []).find(item => item.t === stop)
-        if(!board || (side !== 0 && board.side !== side) || Math.abs(t - stop) > 0.026)
+        const visibility = this.world.visibility
+        if(position && visibility)
+            return 1 - (1 - visibility.clearance(index, position, 0.7)) * Math.min(1, weight * 1.6)
+        // Without a position, fall back to the stretch of road around the stop
+        const stop = tour.stops?.[index]
+        if(!stop || Math.abs(t - stop.t) > 0.04)
             return 1
         return 1 - Math.min(1, weight * 1.6)
     }
@@ -97,8 +101,13 @@ export class LifeContext
     {
         const zones = []
 
+        // Each board, and the sight-line from the reading camera across the road
         for(const board of this.world.storyBoardData ?? [])
-            zones.push({ t: board.t, halfT: 0.02, side: board.side, minOffset: 0, maxOffset: 16 })
+        {
+            zones.push({ t: board.boardT ?? board.t, halfT: 0.02, side: board.side, minOffset: 0, maxOffset: 16 })
+            zones.push({ t: board.t, halfT: 0.022, side: board.side, minOffset: 0, maxOffset: 12 })
+            zones.push({ t: board.t - 0.012, halfT: 0.012, side: -board.side, minOffset: 0, maxOffset: 7 })
+        }
 
         // Waterfall cliff and bridge
         zones.push({ t: 0.6, halfT: 0.05, side: 1, minOffset: 0, maxOffset: 22 })

@@ -28,9 +28,11 @@ jobs:
         run: npm test
       - name: Build production bundle
         run: npm run build
-      - name: Verify live WebGL tour and resume content in a browser
+      - name: Verify the guided ride in a browser (desktop and phone)
+        timeout-minutes: 30
         env:
-          SMOKE_URL: 'http://127.0.0.1:5173/#debug&quality=low'
+          SMOKE_URL: 'http://127.0.0.1:5173/'
+          SMOKE_QUALITY: performance
         run: |
           npm run dev -- --host 127.0.0.1 > /tmp/ride-my-world-vite.log 2>&1 &
           server_pid=$!
